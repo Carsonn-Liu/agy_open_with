@@ -101,24 +101,12 @@ npm run uninstall:local   # 停止 LaunchAgent，并删除 ~/.local/share/agy-op
 
 ## 工作原理
 
-```mermaid
-sequenceDiagram
-    participant UI as Antigravity 窗口
-    participant D as bridge_daemon (Node)
-    participant OS as 系统启动器
+1. 一个很小的 Node 后台进程（`bridge_daemon.mjs`）读取 Antigravity 的 `DevToolsActivePort` 文件，**主动连接**它已经开着的调试端口。它自己不监听任何端口。
+2. 它往 Antigravity 主窗口里注入 `menu_enhancer.js` 和 `.css`，外加一个调用接口 `__agOpenWithRpc`。
+3. 你打开 `Open In >` 或右侧栏 `⋮` 菜单时，注入的脚本会问后台进程：哪些应用能打开这个文件？后台进程去问系统（macOS 用 NSWorkspace，Windows 查注册表，Linux 用 `xdg-mime`），再把应用名和图标传回来。
+4. 你点了某个应用后，后台进程先核对它在不在系统刚才返回的列表里，然后用 `execFile` 启动（macOS 上就是 `open -a <应用> <文件>`）。
 
-    D->>UI: 通过 DevToolsActivePort 连接 (CDP)
-    D->>UI: Runtime.addBinding("__agOpenWithRpc") + 注入 menu_enhancer.js/.css
-    UI->>UI: 用户打开 "Open In >" 或右侧栏 ⋮ 菜单
-    UI->>D: __agOpenWithRpc({ action: "listApps", path })
-    D->>OS: NSWorkspace / 注册表 / xdg-mime
-    D-->>UI: 应用列表 + 图标
-    UI->>D: __agOpenWithRpc({ action: "open", appTarget })
-    D->>OS: execFile("open", ["-a", app, file])
-```
-
-- 后台进程是**主动连接** Antigravity 已经开着的调试端口，自己不监听任何端口。
-- 只接受来自**主窗口默认执行上下文**的调用。iframe、MCP App、Sidecar 和内置浏览器里的网页都调不到这个接口。
+后台进程只接受来自**主窗口默认执行上下文**的调用。iframe、MCP App、Sidecar 和内置浏览器里的网页都调不到这个接口。
 
 ## 平台支持
 

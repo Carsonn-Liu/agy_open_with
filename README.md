@@ -101,24 +101,12 @@ npm run uninstall:local   # stops the LaunchAgent and removes ~/.local/share/agy
 
 ## How It Works
 
-```mermaid
-sequenceDiagram
-    participant UI as Antigravity window
-    participant D as bridge_daemon (Node)
-    participant OS as OS launcher
+1. A small Node daemon (`bridge_daemon.mjs`) reads Antigravity's `DevToolsActivePort` file and **connects out** to the existing DevTools port. It doesn't open a listening port of its own.
+2. It injects `menu_enhancer.js` and `.css` into Antigravity's main window, along with a single RPC function, `__agOpenWithRpc`.
+3. When you open `Open In >` or the side-pane `⋮` menu, the enhancer asks the daemon which apps can open the file. The daemon asks the OS (NSWorkspace on macOS, the registry on Windows, `xdg-mime` on Linux) and sends back names and icons.
+4. When you click an app, the daemon checks it against the list the OS just returned and launches it with `execFile` (on macOS that's `open -a <app> <file>`).
 
-    D->>UI: connect via DevToolsActivePort (CDP)
-    D->>UI: Runtime.addBinding("__agOpenWithRpc") + inject menu_enhancer.js/.css
-    UI->>UI: user opens "Open In >" or the side-pane ⋮ menu
-    UI->>D: __agOpenWithRpc({ action: "listApps", path })
-    D->>OS: NSWorkspace / registry / xdg-mime
-    D-->>UI: apps + icons
-    UI->>D: __agOpenWithRpc({ action: "open", appTarget })
-    D->>OS: execFile("open", ["-a", app, file])
-```
-
-- The daemon **connects out** to Antigravity's existing DevTools port. It doesn't open a listening port of its own.
-- Calls are accepted only from the **main frame's default execution context**. Iframes, MCP Apps, sidecars, and pages in the built-in browser can't reach the binding.
+The daemon only accepts calls from the **main window's default execution context**. Iframes, MCP Apps, sidecars, and pages in the built-in browser can't reach the RPC function.
 
 ## Platform Support
 
