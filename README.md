@@ -28,10 +28,6 @@ Antigravity's **Open In** menu only lists code editors. **agy-open-with** adds t
 
 There's no extra sidebar, no MCP tools taking up model context, no `.asar` patching, and no `npm install`.
 
-<!-- Demo: drop a screen recording at assets/demo.gif and uncomment the line below.
-<p align="center"><img src="assets/demo.gif" width="720" alt="agy-open-with demo" /></p>
--->
-
 ## Contents
 
 - [Features](#features)

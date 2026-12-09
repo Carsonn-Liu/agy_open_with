@@ -28,10 +28,6 @@ Antigravity 自带的 **Open In** 菜单里只有代码编辑器。**agy-open-wi
 
 不加侧栏面板，不往模型上下文里塞 MCP 工具，不改 `.asar`，也不用 `npm install`。
 
-<!-- 演示：把录屏放到 assets/demo.gif 后取消下一行注释
-<p align="center"><img src="assets/demo.gif" width="720" alt="agy-open-with 演示" /></p>
--->
-
 ## 目录
 
 - [特性](#特性)
