@@ -28,6 +28,17 @@ Antigravity 自带的 **Open In** 菜单里只有代码编辑器。**agy-open-wi
 
 不加侧栏面板，不往模型上下文里塞 MCP 工具，不改 `.asar`，也不用 `npm install`。
 
+<table align="center">
+  <tr>
+    <td align="center"><img src="assets/screenshot-open-in.png" width="400" alt="对话右键 Open In 菜单中的系统应用" /></td>
+    <td align="center"><img src="assets/screenshot-side-pane.png" width="234" alt="右侧栏 ⋮ 菜单中的打开方式" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>对话右键 → <code>Open In ›</code> → <b>System Apps</b></sub></td>
+    <td align="center"><sub>右侧栏 <code>⋮</code> → <b>Open With</b></sub></td>
+  </tr>
+</table>
+
 ## 目录
 
 - [特性](#特性)

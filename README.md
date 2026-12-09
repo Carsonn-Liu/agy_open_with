@@ -28,6 +28,17 @@ Antigravity's **Open In** menu only lists code editors. **agy-open-with** adds t
 
 There's no extra sidebar, no MCP tools taking up model context, no `.asar` patching, and no `npm install`.
 
+<table align="center">
+  <tr>
+    <td align="center"><img src="assets/screenshot-open-in.png" width="400" alt="Chat right-click Open In menu with System Apps" /></td>
+    <td align="center"><img src="assets/screenshot-side-pane.png" width="234" alt="Side-pane ⋮ menu with Open With section" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Chat right-click → <code>Open In ›</code> → <b>System Apps</b></sub></td>
+    <td align="center"><sub>Side-pane <code>⋮</code> → <b>Open With</b></sub></td>
+  </tr>
+</table>
+
 ## Contents
 
 - [Features](#features)
