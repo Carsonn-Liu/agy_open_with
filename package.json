@@ -1,0 +1,20 @@
+{
+  "name": "agy-open-with",
+  "version": "0.1.0",
+  "description": "Cross-platform Open With external app launcher plugin for Google Antigravity (Official MCP App + optional native Open In menu enhancer).",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "node scripts/build-ui.mjs",
+    "test": "node --test tests/open_with.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

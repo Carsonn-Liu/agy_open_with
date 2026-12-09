@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Open With</title>
+  <style>/* __INLINE_CSS__ */</style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="path-group" id="path-toggle" title="Click to change folder">
+        <span class="badge-icon">📂</span>
+        <div class="path-texts">
+          <div id="root-name" class="root-name">Loading…</div>
+          <div id="root-path" class="root-path"></div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-up" class="icon-btn" title="Parent folder">↑</button>
+        <button id="btn-hidden" class="icon-btn" title="Toggle hidden files">👁</button>
+        <button id="btn-refresh" class="icon-btn" title="Refresh">↻</button>
+      </div>
+    </header>
+
+    <div id="path-editor" class="path-editor" hidden>
+      <input id="path-input" type="text" placeholder="Enter absolute folder path…" autocomplete="off" />
+      <button id="btn-path-go" class="btn-primary">Go</button>
+      <button id="btn-path-cancel" class="icon-btn">✕</button>
+    </div>
+
+    <div class="search-wrap">
+      <input id="filter-input" type="text" placeholder="Filter files in loaded folders…" autocomplete="off" />
+      <button id="btn-clear-filter" class="clear-btn" hidden>×</button>
+    </div>
+
+    <main id="tree" class="tree" role="tree" aria-label="Workspace files">
+      <div class="empty-msg">Loading directory…</div>
+    </main>
+
+    <footer class="hint-bar">
+      Right-click or click <b>⋯</b> on any file to choose an external app
+    </footer>
+  </div>
+
+  <div id="ctx-menu" class="ctx-menu" role="menu" hidden></div>
+  <div id="toast" class="toast" hidden></div>
+
+  <script type="module">/* __INLINE_JS__ */</script>
+</body>
+</html>

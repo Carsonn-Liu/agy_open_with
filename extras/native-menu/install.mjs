@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+/**
+ * Opt-in installer/uninstaller for Mode 2 (Native Open In > menu enhancer).
+ * macOS: registers a lightweight LaunchAgent running bridge_daemon.mjs.
+ * Usage:
+ *   node extras/native-menu/install.mjs <install|uninstall|status> [--json]
+ */
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const DAEMON_SCRIPT = join(HERE, 'bridge_daemon.mjs');
+const LABEL = 'com.agy-open-with.native-menu-bridge';
+const PLIST_DIR = join(homedir(), 'Library', 'LaunchAgents');
+const PLIST_PATH = join(PLIST_DIR, `${LABEL}.plist`);
+const LOG_DIR = join(homedir(), '.gemini', 'cache', 'agy-open-with');
+
+function resolveStableNodeBin() {
+  const candidates = [
+    '/opt/homebrew/bin/node',
+    '/usr/local/bin/node',
+    process.execPath,
+  ];
+  for (const c of candidates) {
+    if (c && existsSync(c)) return c;
+  }
+  return process.execPath;
+}
+
+function buildLaunchAgentPlist(nodeBin) {
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${esc(LABEL)}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${esc(nodeBin)}</string>
+    <string>${esc(DAEMON_SCRIPT)}</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>${esc(join(LOG_DIR, 'bridge.log'))}</string>
+  <key>StandardErrorPath</key>
+  <string>${esc(join(LOG_DIR, 'bridge.err.log'))}</string>
+</dict>
+</plist>
+`;
+}
+
+function getUid() {
+  return typeof process.getuid === 'function' ? process.getuid() : '';
+}
+
+function queryDarwinStatus() {
+  const installed = existsSync(PLIST_PATH);
+  let running = false;
+  let pid = null;
+  try {
+    const out = execFileSync('launchctl', ['print', `gui/${getUid()}/${LABEL}`], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const m = out.match(/\bpid = (\d+)/);
+    if (m) {
+      running = true;
+      pid = Number(m[1]);
+    }
+  } catch {}
+  return { platform: 'darwin', installed, running, pid, plistPath: PLIST_PATH, daemonScript: DAEMON_SCRIPT };
+}
+
+function installDarwin() {
+  mkdirSync(PLIST_DIR, { recursive: true });
+  mkdirSync(LOG_DIR, { recursive: true });
+  const nodeBin = resolveStableNodeBin();
+  writeFileSync(PLIST_PATH, buildLaunchAgentPlist(nodeBin), 'utf8');
+  const domain = `gui/${getUid()}`;
+  try {
+    execFileSync('launchctl', ['bootout', `${domain}/${LABEL}`], { stdio: 'ignore' });
+  } catch {}
+  execFileSync('launchctl', ['bootstrap', domain, PLIST_PATH], { stdio: 'inherit' });
+  return { ok: true, action: 'install', ...queryDarwinStatus() };
+}
+
+function uninstallDarwin() {
+  const domain = `gui/${getUid()}`;
+  try {
+    execFileSync('launchctl', ['bootout', `${domain}/${LABEL}`], { stdio: 'ignore' });
+  } catch {}
+  if (existsSync(PLIST_PATH)) {
+    unlinkSync(PLIST_PATH);
+  }
+  return { ok: true, action: 'uninstall', ...queryDarwinStatus() };
+}
+
+const cmd = process.argv[2] || 'status';
+const asJson = process.argv.includes('--json');
+
+if (process.platform !== 'darwin') {
+  const msg = {
+    ok: false,
+    platform: process.platform,
+    message: `Auto-service installer currently supports macOS LaunchAgent; on ${process.platform}, run: node "${DAEMON_SCRIPT}"`,
+  };
+  console.log(asJson ? JSON.stringify(msg, null, 2) : msg.message);
+  process.exit(0);
+}
+
+let res;
+if (cmd === 'install') res = installDarwin();
+else if (cmd === 'uninstall') res = uninstallDarwin();
+else res = queryDarwinStatus();
+
+console.log(asJson ? JSON.stringify(res, null, 2) : JSON.stringify(res));
