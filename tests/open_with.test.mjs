@@ -13,6 +13,7 @@ import {
   filterMacApps,
   isApprovedAppTarget,
   isPathInsideRoots,
+  isRiskyLaunchTarget,
   normalizePath,
   openFileExternally,
   validateTargetPath,
@@ -102,6 +103,40 @@ test('buildOpenCommand builds safe execFile args for darwin, win32, and linux', 
   );
 });
 
+test('win32 default open passes the path via env, never inside the PowerShell script text', () => {
+  const evil = 'C:\\docs\\a.pdf; Remove-Item -Recurse C:\\';
+  const cmd = buildOpenCommand({ platform: 'win32', mode: 'default', filePath: evil });
+  assert.equal(cmd.command, 'powershell.exe');
+  assert.equal(cmd.args.some((a) => a.includes(evil)), false);
+  assert.deepEqual(cmd.env, { AGY_OW_TARGET: evil });
+});
+
+test('isRiskyLaunchTarget blocks executables/scripts but allows documents', () => {
+  assert.equal(isRiskyLaunchTarget('/tmp/run.command', { platform: 'darwin' }), true);
+  assert.equal(isRiskyLaunchTarget('/tmp/Evil.app', { platform: 'darwin' }), true);
+  assert.equal(isRiskyLaunchTarget('C:\\x\\setup.EXE', { platform: 'win32' }), true);
+  assert.equal(isRiskyLaunchTarget('C:\\x\\a.js', { platform: 'win32' }), true);
+  assert.equal(isRiskyLaunchTarget('/tmp/a.js', { platform: 'darwin' }), false);
+  assert.equal(isRiskyLaunchTarget('/tmp/app.desktop', { platform: 'linux' }), true);
+  assert.equal(isRiskyLaunchTarget('/tmp/paper.pdf', { platform: 'darwin', fileMode: 0o100755 }), false);
+  assert.equal(isRiskyLaunchTarget('/tmp/run', { platform: 'darwin', fileMode: 0o100755 }), true);
+  assert.equal(isRiskyLaunchTarget('/tmp/notes', { platform: 'darwin', fileMode: 0o100644 }), false);
+});
+
+test('openFileExternally refuses to launch script files', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'agy-ow-risky-'));
+  const file = join(base, 'payload.command');
+  writeFileSync(file, 'echo hi');
+  try {
+    await assert.rejects(
+      () => openFileExternally(file, { mode: 'default', platform: 'darwin' }),
+      /Refusing to launch/
+    );
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test('buildRevealCommand builds cross-platform reveal commands', () => {
   assert.deepEqual(
     buildRevealCommand({ platform: 'darwin', targetPath: '/tmp/a.pdf', isDirectory: false }),
@@ -146,6 +181,34 @@ test('isAntigravityPageTarget accepts Antigravity page targets and rejects splas
       webSocketDebuggerUrl: 'ws://127.0.0.1:58642/devtools/page/1',
     }),
     true
+  );
+  assert.equal(
+    isAntigravityPageTarget({
+      type: 'page',
+      title: 'Code Audit - agy_open_with - Antigravity',
+      url: 'https://127.0.0.1:58644/c/abc?project=1',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:58642/devtools/page/9',
+    }),
+    true
+  );
+  assert.equal(
+    isAntigravityPageTarget({
+      type: 'page',
+      title: 'My Vite App',
+      url: 'http://localhost:5173/',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:58642/devtools/page/10',
+    }),
+    false,
+    'user localhost dev pages in the built-in browser must not receive the RPC binding'
+  );
+  assert.equal(
+    isAntigravityPageTarget({
+      type: 'page',
+      title: 'Antigravity docs',
+      url: 'https://antigravity.google/docs',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:58642/devtools/page/11',
+    }),
+    false
   );
   assert.equal(
     isAntigravityPageTarget({
@@ -197,6 +260,26 @@ test('scripts/install.mjs supports clean --copy and --link modes to a custom tar
     assert.equal(linkOut.action, 'link');
     assert.equal(lstatSync(linkTarget).isSymbolicLink(), true);
     assert.equal(linkOut.install.pointsToRepo, true);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('scripts/install.mjs refuses to wipe the repo or unrelated non-empty directories', () => {
+  const base = mkdtempSync(join(tmpdir(), 'agy-ow-guard-'));
+  const unrelated = join(base, 'my-stuff');
+  mkdirSync(unrelated);
+  writeFileSync(join(unrelated, 'keep.txt'), 'important');
+  const run = (target) =>
+    execFileSync(process.execPath, [join(REPO_ROOT, 'scripts/install.mjs'), '--copy', '--no-service', '--target', target, '--json'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  try {
+    assert.throws(() => run(unrelated), /Refusing to overwrite/);
+    assert.equal(existsSync(join(unrelated, 'keep.txt')), true);
+    assert.throws(() => run(REPO_ROOT), /Refusing to use/);
+    assert.equal(existsSync(join(REPO_ROOT, 'package.json')), true);
   } finally {
     rmSync(base, { recursive: true, force: true });
   }

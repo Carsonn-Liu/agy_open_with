@@ -1,15 +1,16 @@
 {
   "name": "agy-open-with",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Zero-dependency native Open With external app launcher for Google Antigravity (chat right-click Open In > menu + side-pane file viewer ⋮ menu).",
   "type": "module",
   "license": "MIT",
+  "keywords": ["antigravity", "google-antigravity", "open-with", "context-menu", "cdp", "macos"],
   "repository": {
     "type": "git",
     "url": "https://github.com/Carsonn-Liu/agy_open_with.git"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   },
   "scripts": {
     "test": "node --test tests/open_with.test.mjs",

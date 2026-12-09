@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -10,6 +10,59 @@ const execFileAsync = promisify(execFile);
 const CACHE_TTL_MS = 300_000;
 const appListCache = new Map(); // cacheKey -> { expiresAt, result }
 const approvedAppTargets = new Set(); // validated app paths / desktop IDs
+
+// File types that would execute code (or install software) when handed to the OS launcher.
+// These are never launched via Open With; users can still Reveal them in the file manager.
+const RISKY_EXTENSIONS_COMMON = ['.sh', '.bash', '.zsh', '.csh', '.ksh', '.fish', '.command', '.jar'];
+const RISKY_EXTENSIONS_BY_PLATFORM = {
+  darwin: [
+    '.app', '.tool', '.terminal', '.workflow', '.action', '.scpt', '.scptd', '.applescript',
+    '.pkg', '.mpkg', '.prefpane', '.webloc', '.inetloc', '.fileloc',
+  ],
+  win32: [
+    '.exe', '.com', '.bat', '.cmd', '.ps1', '.psm1', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh',
+    '.hta', '.msi', '.msp', '.msc', '.scr', '.pif', '.lnk', '.url', '.reg', '.cpl', '.appref-ms',
+  ],
+  linux: ['.desktop', '.appimage', '.run'],
+};
+
+/**
+ * Whether launching this file through the OS would run code instead of opening a document.
+ */
+export function isRiskyLaunchTarget(targetPath, { platform = process.platform, fileMode } = {}) {
+  const ext = extname(String(targetPath || '')).toLowerCase();
+  if (ext) {
+    if (RISKY_EXTENSIONS_COMMON.includes(ext)) return true;
+    const extra = RISKY_EXTENSIONS_BY_PLATFORM[platform] || RISKY_EXTENSIONS_BY_PLATFORM.linux;
+    return extra.includes(ext);
+  }
+  // Extension-less executables: macOS `open` runs them in Terminal.
+  return platform !== 'win32' && typeof fileMode === 'number' && (fileMode & 0o111) !== 0;
+}
+
+/**
+ * Spawn a GUI launcher fully detached so execFile timeouts can never kill the opened app.
+ */
+function launchDetached(command, args, { env } = {}) {
+  return new Promise((resolvePromise, reject) => {
+    let child;
+    try {
+      child = spawn(command, args, {
+        detached: true,
+        stdio: 'ignore',
+        env: env ? { ...process.env, ...env } : process.env,
+      });
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    child.once('error', reject);
+    child.once('spawn', () => {
+      child.unref();
+      resolvePromise();
+    });
+  });
+}
 
 const MAC_NOISE_PATTERNS = [
   /\/Library\/Caches\//i,
@@ -85,7 +138,7 @@ export function validateTargetPath(targetPath, { allowedRoots = [], allowDirecto
   if (!allowDirectory && st.isDirectory()) {
     throw new Error(`Expected a file, got a directory: ${canon}`);
   }
-  return { path: canon, isDirectory: st.isDirectory(), size: st.size, mtimeMs: st.mtimeMs };
+  return { path: canon, isDirectory: st.isDirectory(), size: st.size, mtimeMs: st.mtimeMs, mode: st.mode };
 }
 
 /**
@@ -215,8 +268,10 @@ async function discoverWindowsApps(filePath) {
   if (!ext) {
     return { platform: 'win32', apps: [], supportsSystemPicker: true };
   }
+  // The extension is passed via an environment variable: `-Command` concatenates extra argv into
+  // the script text, so positional params would never bind (and would be an injection vector).
   const psScript = `
-param([string]$Ext)
+$Ext = $env:AGY_OW_EXT
 $ErrorActionPreference = 'SilentlyContinue'
 $progIds = New-Object System.Collections.Generic.HashSet[string]
 $paths = @(
@@ -233,8 +288,8 @@ if ($defaultProgId) { [void]$progIds.Add($defaultProgId) }
 
 $results = @()
 $seen = New-Object System.Collections.Generic.HashSet[string]
-foreach ($pid in $progIds) {
-  $cmd = (Get-ItemProperty "Registry::HKEY_CLASSES_ROOT\\$pid\\shell\\open\\command").'(default)'
+foreach ($progId in $progIds) {
+  $cmd = (Get-ItemProperty "Registry::HKEY_CLASSES_ROOT\\$progId\\shell\\open\\command").'(default)'
   if (-not $cmd) { continue }
   $exe = $null
   if ($cmd -match '^"([^"]+\\.exe)"') { $exe = $matches[1] }
@@ -249,7 +304,7 @@ foreach ($pid in $progIds) {
     id = $exe
     name = $friendly
     path = $exe
-    isDefault = ($pid -eq $defaultProgId)
+    isDefault = ($progId -eq $defaultProgId)
   }
 }
 $results | ConvertTo-Json -Compress
@@ -257,14 +312,15 @@ $results | ConvertTo-Json -Compress
   try {
     const { stdout } = await execFileAsync(
       'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', psScript, '-Ext', ext],
-      { timeout: 6000, windowsHide: true }
+      ['-NoProfile', '-NonInteractive', '-Command', psScript],
+      { timeout: 6000, windowsHide: true, env: { ...process.env, AGY_OW_EXT: ext } }
     );
     const trimmed = (stdout || '').trim();
     const parsed = trimmed ? JSON.parse(trimmed) : [];
     const list = Array.isArray(parsed) ? parsed : [parsed];
     const apps = list
       .filter((a) => a && a.path)
+      .map((a) => ({ ...a, name: String(a.name || a.path), iconDataUrl: null }))
       .sort((a, b) => (a.isDefault !== b.isDefault ? (a.isDefault ? -1 : 1) : a.name.localeCompare(b.name)));
     return { platform: 'win32', apps, supportsSystemPicker: true };
   } catch {
@@ -375,7 +431,8 @@ export function buildOpenCommand({ platform = process.platform, mode = 'default'
     if (platform === 'win32') {
       return {
         command: 'powershell.exe',
-        args: ['-NoProfile', '-NonInteractive', '-Command', 'param($p) Start-Process -LiteralPath $p', filePath],
+        args: ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process -LiteralPath $env:AGY_OW_TARGET'],
+        env: { AGY_OW_TARGET: filePath },
       };
     }
     return { command: 'xdg-open', args: [filePath] };
@@ -429,6 +486,10 @@ export async function openFileExternally(
 ) {
   const validated = validateTargetPath(filePath, { allowedRoots, allowDirectory: false });
 
+  if (isRiskyLaunchTarget(validated.path, { platform, fileMode: validated.mode })) {
+    throw new Error(`Refusing to launch an executable or script file: ${basename(validated.path)}`);
+  }
+
   if (mode === 'app') {
     // Ensure allowlist is hydrated for this file type if caller passed an app name/path directly.
     if (!isApprovedAppTarget(appTarget)) {
@@ -447,7 +508,13 @@ export async function openFileExternally(
 
   if (mode === 'picker' && platform === 'darwin') {
     const pickerCmd = buildOpenCommand({ platform, mode: 'picker', filePath: validated.path });
-    const { stdout } = await execFileAsync(pickerCmd.command, pickerCmd.args, { timeout: 60_000 });
+    let stdout = '';
+    try {
+      ({ stdout } = await execFileAsync(pickerCmd.command, pickerCmd.args, { timeout: 300_000 }));
+    } catch {
+      // User pressed Cancel (osascript exits with -128) or the dialog timed out.
+      return { ok: false, cancelled: true };
+    }
     const chosen = (stdout || '').trim().replace(/\/+$/, '');
     if (!chosen || !chosen.endsWith('.app') || !existsSync(chosen)) {
       return { ok: false, cancelled: true };
@@ -464,7 +531,19 @@ export async function openFileExternally(
   }
 
   const cmd = buildOpenCommand({ platform, mode, filePath: validated.path, appTarget });
-  await execFileAsync(cmd.command, cmd.args, { timeout: 10_000, windowsHide: platform === 'win32' && mode === 'default' });
+  if (platform === 'darwin') {
+    // `open` returns as soon as LaunchServices hands the file off, so errors surface here.
+    await execFileAsync(cmd.command, cmd.args, { timeout: 10_000 });
+  } else if (platform === 'win32' && mode === 'default') {
+    await execFileAsync(cmd.command, cmd.args, {
+      timeout: 10_000,
+      windowsHide: true,
+      env: { ...process.env, ...(cmd.env || {}) },
+    });
+  } else {
+    // Windows app/picker and Linux launchers may block until the app exits; never tie them to a timeout.
+    await launchDetached(cmd.command, cmd.args, { env: cmd.env });
+  }
   return {
     ok: true,
     mode,

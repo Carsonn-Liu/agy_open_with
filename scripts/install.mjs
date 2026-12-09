@@ -21,6 +21,8 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
+  readFileSync,
   readlinkSync,
   rmSync,
   symlinkSync,
@@ -119,7 +121,36 @@ function runBridgeInstaller(installDir, action) {
   }
 }
 
+/**
+ * Guard every destructive rm against wiping the repo, $HOME, or an unrelated directory
+ * (e.g. a typo in --target).
+ */
+function assertSafeTarget(targetDir) {
+  const resolved = resolve(targetDir);
+  const forbidden = new Set([REPO_ROOT, homedir(), dirname(homedir()), resolve('/')]);
+  if (forbidden.has(resolved)) {
+    throw new Error(`Refusing to use ${resolved} as the install target`);
+  }
+  let lst;
+  try {
+    lst = lstatSync(resolved);
+  } catch {
+    return; // does not exist yet
+  }
+  if (lst.isSymbolicLink()) return; // previous --link install; removing it only removes the link
+  if (!lst.isDirectory()) {
+    throw new Error(`Install target exists and is not a directory: ${resolved}`);
+  }
+  if (readdirSync(resolved).length === 0) return;
+  try {
+    const pkg = JSON.parse(readFileSync(join(resolved, 'package.json'), 'utf8'));
+    if (pkg?.name === 'agy-open-with') return;
+  } catch {}
+  throw new Error(`Refusing to overwrite non-empty directory that is not an agy-open-with install: ${resolved}`);
+}
+
 function copyRuntimeFiles(targetDir) {
+  assertSafeTarget(targetDir);
   rmSync(targetDir, { recursive: true, force: true });
   mkdirSync(targetDir, { recursive: true });
   const copied = [];
@@ -133,6 +164,7 @@ function copyRuntimeFiles(targetDir) {
 }
 
 function linkRepo(targetDir) {
+  assertSafeTarget(targetDir);
   mkdirSync(dirname(targetDir), { recursive: true });
   rmSync(targetDir, { recursive: true, force: true });
   symlinkSync(REPO_ROOT, targetDir, process.platform === 'win32' ? 'junction' : 'dir');
@@ -171,6 +203,7 @@ function main() {
       const bridgeDir = existsSync(join(opts.target, 'src', 'bridge', 'install.mjs')) ? opts.target : REPO_ROOT;
       result.service = runBridgeInstaller(bridgeDir, 'uninstall');
     }
+    assertSafeTarget(opts.target);
     rmSync(opts.target, { recursive: true, force: true });
     result.action = 'uninstall';
     result.install = inspectTarget(opts.target);
@@ -202,4 +235,9 @@ function main() {
   }
 }
 
-main();
+try {
+  main();
+} catch (err) {
+  console.error(`[agy-open-with] ${err?.message || String(err)}`);
+  process.exit(1);
+}

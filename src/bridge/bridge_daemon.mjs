@@ -111,12 +111,13 @@ function injectEnhancer(sendCdp) {
 export function isAntigravityPageTarget(t) {
   if (!t || t.type !== 'page' || typeof t.url !== 'string' || !t.webSocketDebuggerUrl) return false;
   if (/^(devtools|chrome-devtools|chrome-extension|about|data):/i.test(t.url)) return false;
-  return (
-    /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(t.url) ||
-    t.url.startsWith('vscode-file://') ||
-    t.url.startsWith('file://') ||
-    /antigravity/i.test(t.title || '')
-  );
+  // IDE workbench windows.
+  if (t.url.startsWith('vscode-file://')) return true;
+  // Antigravity 2.0 desktop windows are served from loopback and titled "... - Antigravity".
+  // Requiring BOTH keeps the RPC binding out of the user's own localhost dev pages in the built-in browser.
+  const isLoopback = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(t.url);
+  const titledAntigravity = /(^|[-\u2013\u2014|]\s*)Antigravity(\s+Insiders)?\s*$/i.test(t.title || '');
+  return isLoopback && titledAntigravity;
 }
 
 function attachTarget(target) {
@@ -129,6 +130,7 @@ function attachTarget(target) {
   let msgId = 0;
   let frameTreeReqId = 0;
   let mainFrameId = null;
+  let mainContextId = null;
   let reinjectTimer = null;
 
   const sendCdp = (method, params = {}) => {
@@ -171,11 +173,17 @@ function attachTarget(target) {
       console.error('[agy-open-with] CDP eval exception:', ex.text || ex.exception?.description || JSON.stringify(ex));
     }
     if (msg.method === 'Runtime.bindingCalled' && msg.params?.name === '__agOpenWithRpc') {
+      // Only honour calls from the main frame's default world (not iframes or isolated worlds).
+      if (mainContextId === null || msg.params.executionContextId !== mainContextId) return;
       handleRpcPayload(sendCdp, msg.params.payload);
+    } else if (msg.method === 'Runtime.executionContextsCleared') {
+      mainContextId = null;
     } else if (msg.method === 'Runtime.executionContextCreated') {
-      const aux = msg.params?.context?.auxData;
+      const ctx = msg.params?.context;
+      const aux = ctx?.auxData;
       // Only re-inject when the MAIN page frame reloads/recreates its default context (ignore iframes!)
       if (aux?.isDefault && mainFrameId && aux.frameId === mainFrameId) {
+        mainContextId = ctx.id;
         scheduleReinject();
       }
     }
@@ -277,6 +285,11 @@ async function diagnose() {
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
+  if (typeof globalThis.WebSocket !== 'function') {
+    // Global WebSocket is only available unflagged from Node.js 22. Exit 0 so launchd does not respawn-loop.
+    console.error(`[agy-open-with] Node.js >= 22 is required (found ${process.version}: no global WebSocket).`);
+    process.exit(0);
+  }
   if (process.argv.includes('--diagnose')) {
     await diagnose();
     process.exit(0);

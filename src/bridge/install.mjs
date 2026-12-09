@@ -18,6 +18,20 @@ const PLIST_DIR = join(homedir(), 'Library', 'LaunchAgents');
 const PLIST_PATH = join(PLIST_DIR, `${LABEL}.plist`);
 const LOG_DIR = join(homedir(), '.gemini', 'cache', 'agy-open-with');
 
+function nodeMajor(bin) {
+  try {
+    const out = execFileSync(bin, ['-p', 'process.versions.node.split(".")[0]'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 5000,
+    });
+    return Number(out.trim()) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+// Prefer a stable (non-version-manager) Node path, but only if it is new enough for global WebSocket.
 function resolveStableNodeBin() {
   const candidates = [
     '/opt/homebrew/bin/node',
@@ -25,7 +39,7 @@ function resolveStableNodeBin() {
     process.execPath,
   ];
   for (const c of candidates) {
-    if (c && existsSync(c)) return c;
+    if (c && existsSync(c) && nodeMajor(c) >= 22) return c;
   }
   return process.execPath;
 }
@@ -46,7 +60,12 @@ function buildLaunchAgentPlist(nodeBin) {
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
-  <true/>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
   <key>StandardOutPath</key>
   <string>${esc(join(LOG_DIR, 'bridge.log'))}</string>
   <key>StandardErrorPath</key>

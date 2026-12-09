@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = 6;
+  const VERSION = 7;
   if (window.__agOpenWithEnhancer?.version === VERSION) return;
   if (window.__agOpenWithEnhancer?.cleanup) {
     try {
@@ -76,7 +76,8 @@
       if (looksLikeFilePath(dataUri)) return dataUri.trim();
 
       const href = el.getAttribute('href');
-      if (looksLikeFilePath(href)) return href.trim();
+      // Only file:// hrefs: plain "/c/..." hrefs are in-app routes, not filesystem paths.
+      if (typeof href === 'string' && href.trim().startsWith('file://')) return href.trim();
 
       const dataPath = el.getAttribute('data-path') || el.getAttribute('data-file-path');
       if (looksLikeFilePath(dataPath)) return dataPath.trim();
@@ -831,7 +832,7 @@
     menu.appendChild(section);
     const apps = Array.isArray(data.apps) ? data.apps : [];
     if (!data.isDirectory) {
-      if (apps.length === 0) {
+      if (apps.length === 0 && !data.error) {
         addItem({
           label: t.openDefault,
           fallback: '↗',
@@ -874,6 +875,8 @@
 
   function onFallbackContextMenu(e) {
     if (e.defaultPrevented || e.shiftKey) return;
+    // Keep the native Copy menu when the user right-clicks a text selection.
+    if (String(window.getSelection?.() || '').trim()) return;
     const rawPath = extractPathFromElement(e.target);
     if (!rawPath) return;
     e.preventDefault();
