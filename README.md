@@ -19,14 +19,14 @@ PDFs in Preview, PSDs in Photoshop, DOCX in Word, right from the chat or the sid
 
 ---
 
-Antigravity's **Open In** menu only lists code editors. **agy-open-with** adds the apps your OS has registered for each file (with real icons, a `Default` badge, and **Choose Other App…**) to the two places you already look:
+Antigravity's **Open In** menu only lists code editors. **agy-open-with** is an Antigravity plugin that adds the apps your OS has registered for each file (with real icons, a `Default` badge, and **Choose Other App…**) to the two places you already look:
 
 | Where | What you get |
 | :--- | :--- |
-| **Right-click a file link in chat → `Open In >`** | A **System Apps** section listing every app that can open the file |
+| **Right-click a file link in chat** | An Open With menu listing every app that can open the file (or a **System Apps** section in Chuanban's `Open In >`) |
 | **Side-pane file viewer → `⋮` menu** | An **Open With** section directly under *Reveal in Finder* (more than 6 apps collapse behind *Show N more…*) |
 
-There's no extra sidebar, no MCP tools taking up model context, no `.asar` patching, and no `npm install`.
+There's no extra sidebar, no MCP tools taking up model context, no `.asar` patching, and no `npm install`. It works out of the box, and works with the Chuanban context menu if you have it.
 
 <table align="center">
   <tr>
@@ -54,18 +54,19 @@ There's no extra sidebar, no MCP tools taking up model context, no `.asar` patch
 
 ## Features
 
+- 🧩 **A real Antigravity plugin**: drop it into `~/.gemini/config/plugins/` and you're done. A `SessionStart` hook starts the bridge for you, and the plugin adds no MCP tools, skills, or rules, so it uses no model context.
 - 🔍 **Live app discovery**: asks the OS which apps handle each file type, so there is no hard-coded app list. On macOS that's `NSWorkspace.URLsForApplicationsToOpenURL`.
 - 🖼️ **Native look**: real 32×32 app icons (cached on disk), the default app listed first, and styles that follow Antigravity's light and dark themes.
-- 🧭 **Two entry points**: the chat right-click `Open In >` submenu and the side-pane `⋮` menu. If you don't use the Chuanban context menu, a native-style menu appears instead.
-- ⚡ **Light on resources**: no `subtree` MutationObserver on the app root, and the daemon sits near 0% CPU when idle.
+- 🧭 **Works with or without Chuanban**: if the [Chuanban](https://github.com/Anarcadia/chuanban-antigravity-theme-patch) context menu is installed, a **System Apps** section is added to its `Open In >` submenu. If not, right-clicking a file link opens a matching Open With menu (Shift+right-click still shows Antigravity's own menu). The side-pane `⋮` menu works either way.
+- ⚡ **Light on resources**: no `subtree` MutationObserver on the app root, the daemon sits near 0% CPU, and it exits by itself 30 minutes after Antigravity closes.
 - 🛡️ **Hardened launching**: `execFile` only (no shell), a server-side app allowlist, symlink-aware path checks, and a refusal to launch executables or scripts.
-- 📦 **Zero dependencies**: only Node.js built-ins. `git clone` and you're done.
+- 📦 **Zero dependencies**: only Node.js built-ins, no `npm install`.
 
 ## Quick Start
 
 **Requirements**
 
-- **Node.js ≥ 22** (the daemon needs Node's built-in global `WebSocket`)
+- **Node.js ≥ 22** available as `node` on your `PATH` (the bridge needs Node's built-in global `WebSocket`)
 - Antigravity started with **remote debugging** turned on, so that it writes a `DevToolsActivePort` file:
 
   ```bash
@@ -75,59 +76,63 @@ There's no extra sidebar, no MCP tools taking up model context, no `.asar` patch
 
   > The Chuanban theme patch turns this on already.
 
-**Install (macOS)**
+**Install**
 
 ```bash
-git clone https://github.com/Carsonn-Liu/agy_open_with.git
-cd agy_open_with
-npm run install:local
+git clone https://github.com/Carsonn-Liu/agy_open_with.git ~/.gemini/config/plugins/agy-open-with
 ```
 
-This copies the runtime to `~/.local/share/agy-open-with` and starts the `com.agy-open-with.native-menu-bridge` LaunchAgent. You don't need to restart Antigravity; the menus pick up the change within a few seconds.
+Then start a new conversation. The plugin's `SessionStart` hook launches the bridge, and the menus update within a few seconds. You can turn the plugin on or off from **Customizations → Plugins**.
 
-**Windows / Linux**
+> Windows: clone into `%USERPROFILE%\.gemini\config\plugins\agy-open-with` instead.
 
-The auto-start installer is macOS-only for now. On other platforms, run the daemon yourself (or add it to your startup manager):
+**Update**
 
 ```bash
-node src/bridge/bridge_daemon.mjs
+git -C ~/.gemini/config/plugins/agy-open-with pull
 ```
+
+The next conversation picks up the new version (the hook restarts the bridge when the version changes).
 
 **Uninstall**
 
-```bash
-npm run uninstall:local   # stops the LaunchAgent and removes ~/.local/share/agy-open-with
-```
+Remove the plugin from **Customizations → Plugins**, or delete `~/.gemini/config/plugins/agy-open-with`. The bridge exits by itself; to stop it right away, run `npm run uninstall:local` from a clone of the repo.
+
+> Upgrading from v0.1.x? The old LaunchAgent and `~/.local/share/agy-open-with` are removed automatically the first time the plugin starts.
 
 ## How It Works
 
-1. A small Node daemon (`bridge_daemon.mjs`) reads Antigravity's `DevToolsActivePort` file and **connects out** to the existing DevTools port. It doesn't open a listening port of its own.
-2. It injects `menu_enhancer.js` and `.css` into Antigravity's main window, along with a single RPC function, `__agOpenWithRpc`.
-3. When you open `Open In >` or the side-pane `⋮` menu, the enhancer asks the daemon which apps can open the file. The daemon asks the OS (NSWorkspace on macOS, the registry on Windows, `xdg-mime` on Linux) and sends back names and icons.
-4. When you click an app, the daemon checks it against the list the OS just returned and launches it with `execFile` (on macOS that's `open -a <app> <file>`).
+1. When a conversation starts, the plugin's `SessionStart` hook runs `ensure_daemon.mjs`. It makes sure exactly one up-to-date bridge daemon is running, then prints `{}`, so nothing is added to the conversation.
+2. The daemon (`bridge_daemon.mjs`) reads Antigravity's `DevToolsActivePort` file and **connects out** to the existing DevTools port. It doesn't open a listening port of its own.
+3. It injects `menu_enhancer.js` and `.css` into Antigravity's main window, along with a single RPC function, `__agOpenWithRpc`.
+4. When you open a file's menu, the enhancer asks the daemon which apps can open the file. The daemon asks the OS (NSWorkspace on macOS, the registry on Windows, `xdg-mime` on Linux) and sends back names and icons.
+5. When you click an app, the daemon checks it against the list the OS just returned and launches it with `execFile` (on macOS that's `open -a <app> <file>`).
 
 The daemon only accepts calls from the **main window's default execution context**. Iframes, MCP Apps, sidecars, and pages in the built-in browser can't reach the RPC function.
 
 ## Platform Support
 
-| Platform | App discovery | Launch | System picker | Auto-start | Status |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **macOS** | `NSWorkspace` via JXA | `open -a` | `choose application` | LaunchAgent | ✅ Tested live |
-| **Windows** | Registry `OpenWithProgids` / `UserChoice` | Detached spawn | `OpenAs_RunDLL` | Manual | 🧪 Unit-tested only |
-| **Linux** | `xdg-mime` + `mimeinfo.cache` | `gtk-launch` / `xdg-open` | — | Manual | 🧪 Unit-tested only |
+| Platform | App discovery | Launch | System picker | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **macOS** | `NSWorkspace` via JXA | `open -a` | `choose application` | ✅ Tested live |
+| **Windows** | Registry `OpenWithProgids` / `UserChoice` | Detached spawn | `OpenAs_RunDLL` | 🧪 Unit-tested only |
+| **Linux** | `xdg-mime` + `mimeinfo.cache` | `gtk-launch` / `xdg-open` | — | 🧪 Unit-tested only |
+
+The bridge is started by the plugin hook on every platform.
 
 > If you've tried it on Windows or Linux, please [open an issue](https://github.com/Carsonn-Liu/agy_open_with/issues) and tell us how it went.
 
 ## Security & Privacy
 
-agy-open-with uses **runtime CDP injection**. That puts it outside the plugin sandbox, so here is everything it touches:
+agy-open-with uses **runtime CDP injection**. That goes beyond what plugins normally do, so here is everything it touches:
 
 | Surface | Details |
 | :--- | :--- |
+| **Plugin hook** | One `SessionStart` hook: `node ./src/bridge/ensure_daemon.mjs`. It prints `{}` and never reads or changes the conversation. |
 | **CDP connection** | Reads `DevToolsActivePort` and attaches only to Antigravity's main windows (loopback URL whose title ends in "Antigravity", or `vscode-file://`). |
-| **Processes started** | `osascript` / `open` (macOS), `powershell.exe` / `rundll32.exe` (Windows), `xdg-mime` / `gtk-launch` / `xdg-open` (Linux). Always `execFile` with an argument array, never a shell string. |
+| **Processes started** | The bridge daemon itself, plus `osascript` / `open` (macOS), `powershell.exe` / `rundll32.exe` (Windows), `xdg-mime` / `gtk-launch` / `xdg-open` (Linux). Always `execFile` with an argument array, never a shell string. |
 | **Launch policy** | Only apps the OS reported for that file (or that you picked in the system dialog) can be launched. Executables and scripts (`.app`, `.command`, `.sh`, `.exe`, `.bat`, `.ps1`, `.desktop`, …) are refused. |
-| **Files written** | Icon cache in `$TMPDIR/agy-open-with-icons`, logs in `~/.gemini/cache/agy-open-with/`, and the LaunchAgent plist in `~/Library/LaunchAgents/`. |
+| **Files written** | Icon cache in `$TMPDIR/agy-open-with-icons`, plus a lock file and logs in `~/.gemini/cache/agy-open-with/`. |
 | **Network** | None. No telemetry and no remote calls. |
 
 > [!WARNING]
@@ -135,12 +140,14 @@ agy-open-with uses **runtime CDP injection**. That puts it outside the plugin sa
 
 ## Commands
 
+For development, from a clone of the repo:
+
 ```bash
-npm run install:local    # Clean-copy runtime + install/restart LaunchAgent
-npm run dev:sync         # Symlink runtime -> this repo for live development
-npm run status           # Install & LaunchAgent status (JSON)
+npm run dev:sync         # Symlink the plugin folder -> this repo and restart the bridge
+npm run install:local    # Clean-copy the plugin into ~/.gemini/config/plugins and restart the bridge
+npm run status           # Plugin install & bridge status (JSON)
 npm run diagnose         # CDP targets, enhancer version, binding state (JSON)
-npm run uninstall:local  # Stop LaunchAgent and remove runtime files
+npm run uninstall:local  # Stop the bridge and remove the installed plugin
 npm test                 # Unit tests (node --test, zero deps)
 ```
 
@@ -149,9 +156,17 @@ npm test                 # Unit tests (node --test, zero deps)
 <details>
 <summary><b>The menus don't show any system apps</b></summary>
 
-1. Run `npm run diagnose`. If `ports` is empty, Antigravity wasn't started with `--remote-debugging-port`.
-2. Look for a target with `"matched": true` whose `enhancerVersion` isn't `null`.
-3. Check `~/.gemini/cache/agy-open-with/bridge.err.log`. A `Node.js >= 22 is required` line means the LaunchAgent picked up an old Node. Upgrade Node and run `npm run install:local` again.
+1. Start a new conversation. The bridge starts from the plugin's `SessionStart` hook.
+2. Run `npm run diagnose`. If `ports` is empty, Antigravity wasn't started with `--remote-debugging-port`. If `daemon` is `null`, the hook didn't start the bridge (see the next item).
+3. Look for a target with `"matched": true` whose `enhancerVersion` isn't `null`.
+4. Check `~/.gemini/cache/agy-open-with/bridge.err.log`.
+
+</details>
+
+<details>
+<summary><b>I use nvm / fnm / volta</b></summary>
+
+The hook runs plain `node`, using the `PATH` that Antigravity sees. Apps launched from the Dock may not see Node installed by a version manager. If the bridge never starts, either install Node ≥ 22 system-wide (for example `brew install node`), or launch Antigravity from a terminal where `node -v` prints 22 or later.
 
 </details>
 
@@ -163,9 +178,9 @@ This is on purpose. Open With won't hand executables or scripts to the OS launch
 </details>
 
 <details>
-<summary><b>I use nvm / fnm / volta</b></summary>
+<summary><b>I want Antigravity's own right-click menu back</b></summary>
 
-The installer prefers `/opt/homebrew/bin/node` or `/usr/local/bin/node` when either one is ≥ 22. Otherwise it writes the path of the Node you ran it with into the LaunchAgent. If you later remove that Node version, run `npm run install:local` again.
+Hold **Shift** while right-clicking a file link, or turn the plugin off in **Customizations → Plugins**.
 
 </details>
 
@@ -173,14 +188,17 @@ The installer prefers `/opt/homebrew/bin/node` or `/usr/local/bin/node` when eit
 
 ```text
 agy-open-with/
+├── plugin.json                   # Antigravity plugin manifest
+├── hooks.json                    # SessionStart hook -> ensure_daemon.mjs
 ├── src/
 │   ├── core/open_with.mjs        # OS app discovery, icon cache, allowlist, safe launcher
 │   └── bridge/
+│       ├── ensure_daemon.mjs     # Hook entry: start or upgrade exactly one bridge
 │       ├── bridge_daemon.mjs     # CDP bridge (no listening port) + --diagnose
-│       ├── menu_enhancer.js      # Hooks "Open In >" and the side-pane ⋮ menu
-│       ├── menu_enhancer.css     # Theme-aware menu styles
-│       └── install.mjs           # macOS LaunchAgent install / restart / status / uninstall
-├── scripts/install.mjs           # Local install & --link dev sync CLI
+│       ├── runtime.mjs           # Lock file, state dir, legacy LaunchAgent cleanup
+│       ├── menu_enhancer.js      # Right-click menu, Chuanban "Open In >", side-pane ⋮ menu
+│       └── menu_enhancer.css     # Theme-aware menu styles
+├── scripts/install.mjs           # Dev install / --link sync / uninstall CLI
 ├── tests/open_with.test.mjs      # Zero-dependency test suite
 └── assets/logo.svg
 ```
@@ -190,7 +208,7 @@ agy-open-with/
 Issues and PRs are welcome, especially **live testing reports from Windows and Linux**.
 
 ```bash
-npm run dev:sync   # edit src/, then reload the Antigravity window
+npm run dev:sync   # symlink the plugin to this repo; re-run after editing src/
 npm test
 ```
 

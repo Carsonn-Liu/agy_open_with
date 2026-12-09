@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = 7;
+  const VERSION = 9;
   if (window.__agOpenWithEnhancer?.version === VERSION) return;
   if (window.__agOpenWithEnhancer?.cleanup) {
     try {
@@ -151,7 +151,21 @@
         ? (zh ? '在访达中显示' : 'Reveal in Finder')
         : (zh ? '在文件管理器中显示' : 'Show in Explorer'),
       copyPath: zh ? '复制路径' : 'Copy Path',
+      open: zh ? '打开' : 'Open',
     };
+  }
+
+  // Chuanban's theme patch replaces Antigravity's right-click menu with its own DOM menu.
+  // When it is active we extend that menu; otherwise we provide our own (see onTakeoverContextMenu).
+  function isChuanbanMenuActive() {
+    return window.__ag_core_context_menu_active === true;
+  }
+
+  function findFilePill(target) {
+    const el = target instanceof Element ? target.closest('.inline-pill[data-uri^="file:"]') : null;
+    if (!el) return null;
+    const uri = el.getAttribute('data-uri') || '';
+    return looksLikeFilePath(uri) ? { el, uri: uri.trim() } : null;
   }
 
   // Short-lived per-file promise cache (30s) so hovering/clicking menus feels instant
@@ -768,19 +782,27 @@
   // Fallback standalone menu (for users without Chuanban)
   // ---------------------------------------------------------------------------
 
-  async function openStandaloneMenu(filePath, x, y) {
+  const LINE_ICONS = {
+    open: '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+    folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>',
+  };
+
+  async function openStandaloneMenu(filePath, x, y, { pillEl = null } = {}) {
     dismissMenus();
     const t = str(null);
     const menu = document.createElement('div');
     menu.id = 'ag-ow-standalone-menu';
     menu.className = 'ag-ow-standalone-menu';
+    menu.setAttribute('role', 'menu');
     menu.style.left = `${Math.round(x)}px`;
     menu.style.top = `${Math.round(y)}px`;
 
-    const addItem = ({ label, iconUrl, fallback = '▪', badge = '', disabled = false, onClick }) => {
+    const addItem = ({ label, iconUrl, svg = '', fallback = '▪', badge = '', disabled = false, onClick }) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'ag-ow-standalone-item';
+      btn.setAttribute('role', 'menuitem');
       btn.disabled = disabled;
       if (iconUrl) {
         const img = document.createElement('img');
@@ -788,6 +810,11 @@
         img.src = iconUrl;
         img.alt = '';
         btn.appendChild(img);
+      } else if (svg) {
+        const sp = document.createElement('span');
+        sp.className = 'ag-ow-line-icon';
+        sp.innerHTML = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svg}</svg>`;
+        btn.appendChild(sp);
       } else {
         const sp = document.createElement('span');
         sp.textContent = fallback;
@@ -817,9 +844,27 @@
       menu.appendChild(btn);
     };
 
+    const header = document.createElement('div');
+    header.className = 'ag-ow-standalone-header';
+    header.textContent = basenameOf(filePath);
+    header.title = filePath;
+    const topSep = document.createElement('div');
+    topSep.className = 'ag-ow-sep';
+
+    const addCommonTop = () => {
+      menu.append(header, topSep);
+      if (pillEl && pillEl.isConnected) {
+        addItem({ label: t.open, svg: LINE_ICONS.open, onClick: () => pillEl.click() });
+        const sep = document.createElement('div');
+        sep.className = 'ag-ow-sep';
+        menu.appendChild(sep);
+      }
+    };
+
     const section = document.createElement('div');
     section.className = 'ag-ow-section';
     section.textContent = t.sectionTitle;
+    addCommonTop();
     menu.appendChild(section);
     addItem({ label: t.loading, fallback: '…', disabled: true });
     document.body.appendChild(menu);
@@ -829,6 +874,7 @@
     if (!menu.isConnected) return;
 
     menu.innerHTML = '';
+    addCommonTop();
     menu.appendChild(section);
     const apps = Array.isArray(data.apps) ? data.apps : [];
     if (!data.isDirectory) {
@@ -862,12 +908,12 @@
     }
     addItem({
       label: t.reveal,
-      fallback: '📂',
+      svg: LINE_ICONS.folder,
       onClick: () => callBridge('reveal', { path: filePath }).catch(() => {}),
     });
     addItem({
       label: t.copyPath,
-      fallback: '📋',
+      svg: LINE_ICONS.copy,
       onClick: () => navigator.clipboard?.writeText(filePath).catch(() => {}),
     });
     clampCardToViewport(menu);
@@ -881,6 +927,19 @@
     if (!rawPath) return;
     e.preventDefault();
     openStandaloneMenu(rawPath, e.clientX, e.clientY);
+  }
+
+  // Without Chuanban, Antigravity shows file-link menus through a frozen native
+  // `electronNative.showContextMenu` bridge that cannot be extended. Take over file-link
+  // right-clicks with our own menu instead; Shift+right-click still opens the native one.
+  function onTakeoverContextMenu(e) {
+    onCaptureContextMenu(e);
+    if (isChuanbanMenuActive() || e.shiftKey || e.defaultPrevented) return;
+    const pill = findFilePill(e.target);
+    if (!pill) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openStandaloneMenu(pill.uri, e.clientX, e.clientY, { pillEl: pill.el });
   }
 
   function handleTopHeaderButtonInteract(e) {
@@ -917,6 +976,11 @@
     const standalone = document.getElementById('ag-ow-standalone-menu');
     if (standalone && !standalone.contains(e.target)) {
       standalone.remove();
+    }
+    if (e.button === 2) {
+      // Warm the app list while the user is still pressing the right button.
+      const p = findFilePill(e.target)?.uri || extractPathFromElement(e.target);
+      if (p) fetchAppsFor(p);
     }
     handleTopHeaderButtonInteract(e);
   }
@@ -979,7 +1043,7 @@
   });
   observer.observe(document.body, { childList: true });
 
-  window.addEventListener('contextmenu', onCaptureContextMenu, true);
+  window.addEventListener('contextmenu', onTakeoverContextMenu, true);
   window.addEventListener('contextmenu', onFallbackContextMenu, false);
   window.addEventListener('pointerdown', onGlobalPointerDown, true);
   window.addEventListener('click', onGlobalClick, true);
@@ -992,7 +1056,7 @@
       observer.disconnect();
       for (const t of moreScanTimers) clearTimeout(t);
       moreScanTimers = [];
-      window.removeEventListener('contextmenu', onCaptureContextMenu, true);
+      window.removeEventListener('contextmenu', onTakeoverContextMenu, true);
       window.removeEventListener('contextmenu', onFallbackContextMenu, false);
       window.removeEventListener('pointerdown', onGlobalPointerDown, true);
       window.removeEventListener('click', onGlobalClick, true);

@@ -1,0 +1,11 @@
+{
+  "agy-open-with-bridge": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./src/bridge/ensure_daemon.mjs",
+        "timeout": 10
+      }
+    ]
+  }
+}

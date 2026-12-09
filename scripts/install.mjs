@@ -1,18 +1,17 @@
 #!/usr/bin/env node
 /**
- * Zero-dependency install & dev sync CLI for agy-open-with.
+ * Zero-dependency install / dev-sync CLI for the agy-open-with Antigravity plugin.
  *
  * Usage:
  *   node scripts/install.mjs [options]
  *
  * Options:
- *   --copy             Clean-copy runtime files to ~/.local/share/agy-open-with (default)
- *   --link             Symlink ~/.local/share/agy-open-with -> this repo (instant dev sync)
- *   --no-service       Skip installing/restarting the background LaunchAgent service
- *   --restart          Restart the background service without re-copying files
- *   --status           Show install and background service status
- *   --uninstall        Uninstall background service and remove installed files
- *   --target <path>    Override target runtime directory
+ *   --copy             Clean-copy the plugin into ~/.gemini/config/plugins/agy-open-with (default)
+ *   --link             Symlink the plugin directory -> this repo (live development)
+ *   --no-start         Do not start the bridge daemon right away (it starts on the next conversation)
+ *   --status           Show install and daemon status
+ *   --uninstall        Stop the daemon and remove the installed plugin
+ *   --target <path>    Override the plugin directory
  *   --json             Output JSON summary
  */
 import { execFileSync } from 'node:child_process';
@@ -30,15 +29,23 @@ import {
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  LEGACY_PLIST_PATH,
+  isProcessAlive,
+  readLock,
+  removeLegacyLaunchAgent,
+  sleepMs,
+} from '../src/bridge/runtime.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, '..');
-const DEFAULT_TARGET =
-  process.platform === 'win32'
-    ? join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'agy-open-with')
-    : join(homedir(), '.local', 'share', 'agy-open-with');
+const DEFAULT_TARGET = join(homedir(), '.gemini', 'config', 'plugins', 'agy-open-with');
+// v0.1.x runtime location (LaunchAgent era); cleaned up on install.
+const LEGACY_RUNTIME_DIR = join(homedir(), '.local', 'share', 'agy-open-with');
 
 const RUNTIME_ENTRIES = [
+  'plugin.json',
+  'hooks.json',
   'package.json',
   'LICENSE',
   'README.md',
@@ -48,76 +55,29 @@ const RUNTIME_ENTRIES = [
 ];
 
 function parseArgs(argv) {
-  const opts = {
-    mode: 'copy',
-    service: true,
-    restartOnly: false,
-    status: false,
-    uninstall: false,
-    json: false,
-    target: DEFAULT_TARGET,
-  };
+  const opts = { mode: 'copy', start: true, status: false, uninstall: false, json: false, target: DEFAULT_TARGET };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--link') opts.mode = 'link';
     else if (a === '--copy') opts.mode = 'copy';
-    else if (a === '--no-service') opts.service = false;
-    else if (a === '--restart') opts.restartOnly = true;
+    else if (a === '--no-start') opts.start = false;
     else if (a === '--status') opts.status = true;
     else if (a === '--uninstall') opts.uninstall = true;
     else if (a === '--json') opts.json = true;
-    else if (a === '--target' && argv[i + 1]) {
-      opts.target = resolve(argv[++i]);
-    } else if (a === '-h' || a === '--help') {
-      console.log(
-        'Usage: node scripts/install.mjs [--copy|--link] [--no-service] [--restart] [--status] [--uninstall] [--target <dir>] [--json]'
-      );
+    else if (a === '--target' && argv[i + 1]) opts.target = resolve(argv[++i]);
+    else if (a === '-h' || a === '--help') {
+      console.log('Usage: node scripts/install.mjs [--copy|--link] [--no-start] [--status] [--uninstall] [--target <dir>] [--json]');
       process.exit(0);
     }
   }
   return opts;
 }
 
-function inspectTarget(targetDir) {
-  if (!existsSync(targetDir)) {
-    try {
-      const lst = lstatSync(targetDir);
-      if (lst.isSymbolicLink()) {
-        return { installed: true, mode: 'broken-symlink', linkTarget: readlinkSync(targetDir) };
-      }
-    } catch {}
-    return { installed: false, mode: 'none' };
-  }
-  const lst = lstatSync(targetDir);
-  if (lst.isSymbolicLink()) {
-    const linkTarget = readlinkSync(targetDir);
-    return {
-      installed: true,
-      mode: 'symlink',
-      linkTarget,
-      pointsToRepo: resolve(dirname(targetDir), linkTarget) === REPO_ROOT,
-    };
-  }
-  return {
-    installed: true,
-    mode: 'copy',
-    hasDaemon: existsSync(join(targetDir, 'src', 'bridge', 'bridge_daemon.mjs')),
-  };
-}
-
-function runBridgeInstaller(installDir, action) {
-  const installer = join(installDir, 'src', 'bridge', 'install.mjs');
-  if (!existsSync(installer)) {
-    return { ok: false, error: `Installer not found: ${installer}` };
-  }
-  const out = execFileSync(process.execPath, [installer, action, '--json'], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+function isOurInstall(dir) {
   try {
-    return JSON.parse(out.trim());
+    return JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))?.name === 'agy-open-with';
   } catch {
-    return { ok: true, raw: out.trim() };
+    return false;
   }
 }
 
@@ -141,12 +101,68 @@ function assertSafeTarget(targetDir) {
   if (!lst.isDirectory()) {
     throw new Error(`Install target exists and is not a directory: ${resolved}`);
   }
-  if (readdirSync(resolved).length === 0) return;
-  try {
-    const pkg = JSON.parse(readFileSync(join(resolved, 'package.json'), 'utf8'));
-    if (pkg?.name === 'agy-open-with') return;
-  } catch {}
+  if (readdirSync(resolved).length === 0 || isOurInstall(resolved)) return;
   throw new Error(`Refusing to overwrite non-empty directory that is not an agy-open-with install: ${resolved}`);
+}
+
+function inspectTarget(targetDir) {
+  let lst;
+  try {
+    lst = lstatSync(targetDir);
+  } catch {
+    return { installed: false, mode: 'none' };
+  }
+  if (lst.isSymbolicLink()) {
+    const linkTarget = readlinkSync(targetDir);
+    return {
+      installed: existsSync(targetDir),
+      mode: existsSync(targetDir) ? 'symlink' : 'broken-symlink',
+      linkTarget,
+      pointsToRepo: resolve(dirname(targetDir), linkTarget) === REPO_ROOT,
+    };
+  }
+  return { installed: true, mode: 'copy', hasManifest: existsSync(join(targetDir, 'plugin.json')) };
+}
+
+function daemonStatus() {
+  const lock = readLock();
+  const running = !!lock && isProcessAlive(lock.pid);
+  return running ? { running, ...lock } : { running: false };
+}
+
+function stopDaemon() {
+  const lock = readLock();
+  if (!lock || !isProcessAlive(lock.pid)) return false;
+  try {
+    process.kill(lock.pid, 'SIGTERM');
+  } catch {}
+  for (let i = 0; i < 20 && isProcessAlive(lock.pid); i++) sleepMs(100);
+  return true;
+}
+
+function startDaemon(installDir) {
+  execFileSync(process.execPath, [join(installDir, 'src', 'bridge', 'ensure_daemon.mjs')], {
+    stdio: ['ignore', 'ignore', 'ignore'],
+    timeout: 10_000,
+  });
+  for (let i = 0; i < 20; i++) {
+    const st = daemonStatus();
+    if (st.running) return st;
+    sleepMs(100);
+  }
+  return daemonStatus();
+}
+
+function cleanupLegacy() {
+  const removed = { launchAgent: removeLegacyLaunchAgent(), runtimeDir: false };
+  if (existsSync(LEGACY_RUNTIME_DIR) && resolve(LEGACY_RUNTIME_DIR) !== REPO_ROOT) {
+    const lst = lstatSync(LEGACY_RUNTIME_DIR);
+    if (lst.isSymbolicLink() || isOurInstall(LEGACY_RUNTIME_DIR)) {
+      rmSync(LEGACY_RUNTIME_DIR, { recursive: true, force: true });
+      removed.runtimeDir = true;
+    }
+  }
+  return removed;
 }
 
 function copyRuntimeFiles(targetDir) {
@@ -172,42 +188,25 @@ function linkRepo(targetDir) {
 
 function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const result = {
-    ok: true,
-    repoRoot: REPO_ROOT,
-    targetDir: opts.target,
-  };
+  const result = { ok: true, repoRoot: REPO_ROOT, targetDir: opts.target };
+  const print = (text) => console.log(opts.json ? JSON.stringify(result, null, 2) : text);
 
   if (opts.status) {
     result.install = inspectTarget(opts.target);
-    const bridgeDir = existsSync(join(opts.target, 'src', 'bridge', 'install.mjs')) ? opts.target : REPO_ROOT;
-    try {
-      result.service = runBridgeInstaller(bridgeDir, 'status');
-    } catch (err) {
-      result.service = { ok: false, error: err?.message || String(err) };
-    }
-    console.log(opts.json ? JSON.stringify(result, null, 2) : JSON.stringify(result));
-    return;
-  }
-
-  if (opts.restartOnly) {
-    const bridgeDir = existsSync(join(opts.target, 'src', 'bridge', 'install.mjs')) ? opts.target : REPO_ROOT;
-    result.action = 'restart';
-    result.service = runBridgeInstaller(bridgeDir, 'restart');
-    console.log(opts.json ? JSON.stringify(result, null, 2) : `[agy-open-with] Service restarted (pid ${result.service?.pid ?? 'n/a'})`);
+    result.daemon = daemonStatus();
+    result.legacyLaunchAgent = existsSync(LEGACY_PLIST_PATH);
+    print(JSON.stringify(result));
     return;
   }
 
   if (opts.uninstall) {
-    if (opts.service) {
-      const bridgeDir = existsSync(join(opts.target, 'src', 'bridge', 'install.mjs')) ? opts.target : REPO_ROOT;
-      result.service = runBridgeInstaller(bridgeDir, 'uninstall');
-    }
     assertSafeTarget(opts.target);
-    rmSync(opts.target, { recursive: true, force: true });
     result.action = 'uninstall';
+    result.daemonStopped = stopDaemon();
+    if (opts.target === DEFAULT_TARGET) result.legacy = cleanupLegacy();
+    rmSync(opts.target, { recursive: true, force: true });
     result.install = inspectTarget(opts.target);
-    console.log(opts.json ? JSON.stringify(result, null, 2) : `[agy-open-with] Uninstalled from ${opts.target}`);
+    print(`[agy-open-with] Uninstalled from ${opts.target}`);
     return;
   }
 
@@ -219,20 +218,19 @@ function main() {
     result.action = 'copy';
   }
   result.install = inspectTarget(opts.target);
-
-  if (opts.service) {
-    result.service = runBridgeInstaller(opts.target, 'install');
+  // Only touch the legacy LaunchAgent / runtime dir for the real default install (never in tests).
+  if (opts.target === DEFAULT_TARGET) result.legacy = cleanupLegacy();
+  if (opts.start) {
+    // Restart so the daemon picks up the freshly installed enhancer files.
+    stopDaemon();
+    result.daemon = startDaemon(opts.target);
   }
 
-  if (opts.json) {
-    console.log(JSON.stringify(result, null, 2));
-  } else {
-    const modeLabel = result.action === 'link' ? `symlink -> ${REPO_ROOT}` : `clean copy (${result.copied.length} entries)`;
-    console.log(`[agy-open-with] Installed (${modeLabel}) at ${opts.target}`);
-    if (result.service?.running) {
-      console.log(`[agy-open-with] Bridge service running (pid ${result.service.pid})`);
-    }
-  }
+  const modeLabel = result.action === 'link' ? `symlink -> ${REPO_ROOT}` : `clean copy (${result.copied.length} entries)`;
+  print(
+    `[agy-open-with] Installed plugin (${modeLabel}) at ${opts.target}` +
+      (result.daemon?.running ? `\n[agy-open-with] Bridge daemon running (pid ${result.daemon.pid})` : '')
+  );
 }
 
 try {

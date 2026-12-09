@@ -15,6 +15,7 @@ import {
   openFileExternally,
   revealInFileManager,
 } from '../core/open_with.mjs';
+import { liveDaemonLock, releaseLock, writeLock } from './runtime.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ENHANCER_JS = readFileSync(join(HERE, 'menu_enhancer.js'), 'utf8');
@@ -22,6 +23,9 @@ const ENHANCER_CSS = readFileSync(join(HERE, 'menu_enhancer.css'), 'utf8');
 const STYLE_ID = 'ag-open-with-enhancer-style';
 const POLL_IDLE_MS = 3500;
 const POLL_ATTACHED_MS = 15000;
+// Exit after this long without any Antigravity window; the next SessionStart hook restarts us.
+const IDLE_EXIT_MS = 30 * 60_000;
+const VERSION = JSON.parse(readFileSync(join(HERE, '..', '..', 'package.json'), 'utf8')).version;
 
 export function findDevToolsPorts() {
   const candidates = [
@@ -248,7 +252,7 @@ async function evalOnce(wsUrl, expression) {
 
 async function diagnose() {
   const ports = findDevToolsPorts();
-  const report = { ports, targets: [] };
+  const report = { version: VERSION, daemon: liveDaemonLock(), ports, targets: [] };
   for (const port of ports) {
     try {
       const res = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) });
@@ -294,13 +298,26 @@ if (isMain) {
     await diagnose();
     process.exit(0);
   }
-  console.log('[agy-open-with] Native menu bridge daemon started');
+  const other = liveDaemonLock();
+  if (other) {
+    console.log(`[agy-open-with] Another bridge daemon is already running (pid ${other.pid}); exiting.`);
+    process.exit(0);
+  }
+  writeLock({ script: fileURLToPath(import.meta.url), version: VERSION });
+  process.on('exit', releaseLock);
+  console.log(`[agy-open-with] Native menu bridge daemon v${VERSION} started (pid ${process.pid})`);
   let timer = null;
   let stopped = false;
+  let lastSeenAt = Date.now();
   const loop = async () => {
     if (stopped) return;
     await scanTargets();
     if (stopped) return;
+    if (attachedTargets.size > 0) lastSeenAt = Date.now();
+    else if (Date.now() - lastSeenAt > IDLE_EXIT_MS) {
+      console.log('[agy-open-with] No Antigravity window for 30 minutes; exiting.');
+      process.exit(0);
+    }
     const delay = attachedTargets.size > 0 ? POLL_ATTACHED_MS : POLL_IDLE_MS;
     timer = setTimeout(loop, delay);
   };

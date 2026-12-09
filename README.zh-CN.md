@@ -19,14 +19,14 @@ PDF 用「预览」，PSD 用 Photoshop，DOCX 用 Word，在对话或右侧栏�
 
 ---
 
-Antigravity 自带的 **Open In** 菜单里只有代码编辑器。**agy-open-with** 会把系统里能打开当前文件的应用（带真实图标、`默认` 标记和「选择其他应用…」）加到你平时就会用的两个菜单里：
+Antigravity 自带的 **Open In** 菜单里只有代码编辑器。**agy-open-with** 是一个 Antigravity 插件，它会把系统里能打开当前文件的应用（带真实图标、`默认` 标记和「选择其他应用…」）加到你平时就会用的两个菜单里：
 
 | 入口 | 效果 |
 | :--- | :--- |
-| **对话中右键文件链接 → `Open In >`** | 多出一个 **系统打开方式** 分组，列出所有能打开该文件的应用 |
+| **对话中右键文件链接** | 弹出打开方式菜单，列出所有能打开该文件的应用（装了船板时，则加在它的 `Open In >` 里） |
 | **右侧栏文件预览 → 右上角 `⋮`** | 在「在访达中显示」下方多出 **打开方式** 分组（超过 6 个应用会折叠成「显示其余 N 个应用…」） |
 
-不加侧栏面板，不往模型上下文里塞 MCP 工具，不改 `.asar`，也不用 `npm install`。
+不加侧栏面板，不往模型上下文里塞 MCP 工具，不改 `.asar`，也不用 `npm install`。装上就能用，装了船板右键菜单也能兼容。
 
 <table align="center">
   <tr>
@@ -54,18 +54,19 @@ Antigravity 自带的 **Open In** 菜单里只有代码编辑器。**agy-open-wi
 
 ## 特性
 
+- 🧩 **正式的 Antigravity 插件**：放进 `~/.gemini/config/plugins/` 就装好了。由 `SessionStart` 钩子自动启动后台进程。插件不带任何 MCP 工具、技能或规则，不占模型上下文。
 - 🔍 **实时查询系统**：按文件类型向系统查询能打开它的应用，没有写死的应用列表。macOS 上调用的是 `NSWorkspace.URLsForApplicationsToOpenURL`。
 - 🖼️ **原生观感**：显示真实的 32×32 应用图标（缓存在磁盘），默认应用排在第一位，样式跟随 Antigravity 的明暗主题。
-- 🧭 **两个入口**：对话里右键的 `Open In >` 子菜单，以及右侧栏的 `⋮` 菜单。没装船板右键菜单时，会弹出一个原生风格的菜单代替。
-- ⚡ **资源占用低**：不在页面根节点上挂 `subtree` 级的 MutationObserver，后台进程空闲时 CPU 接近 0%。
+- 🧭 **装不装船板都能用**：装了[船板](https://github.com/Anarcadia/chuanban-antigravity-theme-patch)右键菜单时，会在它的 `Open In >` 子菜单里加一个 **系统打开方式** 分组。没装时，右键文件链接会弹出一个风格一致的打开方式菜单（按住 Shift 再右键，仍然是 Antigravity 自带的菜单）。右侧栏 `⋮` 菜单两种情况都能用。
+- ⚡ **资源占用低**：不在页面根节点上挂 `subtree` 级的 MutationObserver，后台进程 CPU 接近 0%，Antigravity 关闭 30 分钟后会自己退出。
 - 🛡️ **启动加固**：只用 `execFile`（不经过 shell），应用白名单在服务端校验，路径检查会解析符号链接，并且拒绝启动可执行文件和脚本。
-- 📦 **零依赖**：只用 Node.js 内置模块，`git clone` 下来就能用。
+- 📦 **零依赖**：只用 Node.js 内置模块，不用 `npm install`。
 
 ## 快速开始
 
 **前置条件**
 
-- **Node.js ≥ 22**（后台进程要用 Node 内置的全局 `WebSocket`）
+- **Node.js ≥ 22**，并且能在 `PATH` 里直接用 `node` 调到（后台进程要用 Node 内置的全局 `WebSocket`）
 - 启动 Antigravity 时要打开**远程调试**，这样它才会生成 `DevToolsActivePort` 文件：
 
   ```bash
@@ -75,59 +76,63 @@ Antigravity 自带的 **Open In** 菜单里只有代码编辑器。**agy-open-wi
 
   > 如果你装了船板主题补丁，这一步已经替你做好了。
 
-**安装（macOS）**
+**安装**
 
 ```bash
-git clone https://github.com/Carsonn-Liu/agy_open_with.git
-cd agy_open_with
-npm run install:local
+git clone https://github.com/Carsonn-Liu/agy_open_with.git ~/.gemini/config/plugins/agy-open-with
 ```
 
-这条命令会把运行文件复制到 `~/.local/share/agy-open-with`，然后安装并启动 `com.agy-open-with.native-menu-bridge` 这个 LaunchAgent。不用重启 Antigravity，几秒钟后菜单就会更新。
+然后新建一个对话。插件的 `SessionStart` 钩子会启动后台进程，几秒钟后菜单就会更新。之后可以在 **Customizations → Plugins** 里随时开关这个插件。
 
-**Windows / Linux**
+> Windows 上请克隆到 `%USERPROFILE%\.gemini\config\plugins\agy-open-with`。
 
-自动开机启动目前只支持 macOS。其他平台请手动运行后台进程（或者自己加到开机启动项里）：
+**更新**
 
 ```bash
-node src/bridge/bridge_daemon.mjs
+git -C ~/.gemini/config/plugins/agy-open-with pull
 ```
+
+下一个对话会自动用上新版本（钩子发现版本变了会重启后台进程）。
 
 **卸载**
 
-```bash
-npm run uninstall:local   # 停止 LaunchAgent，并删除 ~/.local/share/agy-open-with
-```
+在 **Customizations → Plugins** 里移除插件，或者直接删除 `~/.gemini/config/plugins/agy-open-with`。后台进程会自己退出；想马上停掉的话，在仓库目录里运行 `npm run uninstall:local`。
+
+> 从 v0.1.x 升级？插件第一次启动时，会自动删掉旧的 LaunchAgent 和 `~/.local/share/agy-open-with`。
 
 ## 工作原理
 
-1. 一个很小的 Node 后台进程（`bridge_daemon.mjs`）读取 Antigravity 的 `DevToolsActivePort` 文件，**主动连接**它已经开着的调试端口。它自己不监听任何端口。
-2. 它往 Antigravity 主窗口里注入 `menu_enhancer.js` 和 `.css`，外加一个调用接口 `__agOpenWithRpc`。
-3. 你打开 `Open In >` 或右侧栏 `⋮` 菜单时，注入的脚本会问后台进程：哪些应用能打开这个文件？后台进程去问系统（macOS 用 NSWorkspace，Windows 查注册表，Linux 用 `xdg-mime`），再把应用名和图标传回来。
-4. 你点了某个应用后，后台进程先核对它在不在系统刚才返回的列表里，然后用 `execFile` 启动（macOS 上就是 `open -a <应用> <文件>`）。
+1. 每次新建对话时，插件的 `SessionStart` 钩子会运行 `ensure_daemon.mjs`。它确保系统里只有一个最新版本的后台进程在跑，然后只输出 `{}`，不往对话里加任何内容。
+2. 后台进程（`bridge_daemon.mjs`）读取 Antigravity 的 `DevToolsActivePort` 文件，**主动连接**它已经开着的调试端口。它自己不监听任何端口。
+3. 它往 Antigravity 主窗口里注入 `menu_enhancer.js` 和 `.css`，外加一个调用接口 `__agOpenWithRpc`。
+4. 你打开文件菜单时，注入的脚本会问后台进程：哪些应用能打开这个文件？后台进程去问系统（macOS 用 NSWorkspace，Windows 查注册表，Linux 用 `xdg-mime`），再把应用名和图标传回来。
+5. 你点了某个应用后，后台进程先核对它在不在系统刚才返回的列表里，然后用 `execFile` 启动（macOS 上就是 `open -a <应用> <文件>`）。
 
 后台进程只接受来自**主窗口默认执行上下文**的调用。iframe、MCP App、Sidecar 和内置浏览器里的网页都调不到这个接口。
 
 ## 平台支持
 
-| 平台 | 应用发现 | 启动方式 | 系统选择器 | 开机启动 | 状态 |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **macOS** | JXA 调用 `NSWorkspace` | `open -a` | `choose application` | LaunchAgent | ✅ 已实机测试 |
-| **Windows** | 注册表 `OpenWithProgids` / `UserChoice` | 独立子进程启动 | `OpenAs_RunDLL` | 手动 | 🧪 仅单元测试 |
-| **Linux** | `xdg-mime` + `mimeinfo.cache` | `gtk-launch` / `xdg-open` | — | 手动 | 🧪 仅单元测试 |
+| 平台 | 应用发现 | 启动方式 | 系统选择器 | 状态 |
+| :--- | :--- | :--- | :--- | :--- |
+| **macOS** | JXA 调用 `NSWorkspace` | `open -a` | `choose application` | ✅ 已实机测试 |
+| **Windows** | 注册表 `OpenWithProgids` / `UserChoice` | 独立子进程启动 | `OpenAs_RunDLL` | 🧪 仅单元测试 |
+| **Linux** | `xdg-mime` + `mimeinfo.cache` | `gtk-launch` / `xdg-open` | — | 🧪 仅单元测试 |
+
+所有平台上，后台进程都由插件钩子自动启动。
 
 > 如果你在 Windows 或 Linux 上试过，欢迎[提 Issue](https://github.com/Carsonn-Liu/agy_open_with/issues) 说说效果。
 
 ## 安全与隐私
 
-agy-open-with 用的是**运行时 CDP 注入**，不在插件沙箱里运行，所以下面把它碰到的所有东西都列出来：
+agy-open-with 用的是**运行时 CDP 注入**，超出了普通插件的能力范围，所以下面把它碰到的所有东西都列出来：
 
 | 范围 | 说明 |
 | :--- | :--- |
+| **插件钩子** | 只有一个 `SessionStart` 钩子：`node ./src/bridge/ensure_daemon.mjs`。它只输出 `{}`，不读也不改对话内容。 |
 | **CDP 连接** | 读取 `DevToolsActivePort`，只连接 Antigravity 主窗口（本地回环地址且标题以 "Antigravity" 结尾，或者 `vscode-file://`）。 |
-| **会启动的进程** | macOS 上是 `osascript` / `open`，Windows 上是 `powershell.exe` / `rundll32.exe`，Linux 上是 `xdg-mime` / `gtk-launch` / `xdg-open`。一律用 `execFile` 加参数数组调用，不拼 shell 字符串。 |
+| **会启动的进程** | 后台进程本身；macOS 上还有 `osascript` / `open`，Windows 上是 `powershell.exe` / `rundll32.exe`，Linux 上是 `xdg-mime` / `gtk-launch` / `xdg-open`。一律用 `execFile` 加参数数组调用，不拼 shell 字符串。 |
 | **启动策略** | 只能启动系统为这个文件报告的应用，或你在系统对话框里亲手选的应用。可执行文件和脚本（`.app`、`.command`、`.sh`、`.exe`、`.bat`、`.ps1`、`.desktop` 等）一律拒绝。 |
-| **写入的文件** | 图标缓存放在 `$TMPDIR/agy-open-with-icons`，日志放在 `~/.gemini/cache/agy-open-with/`，LaunchAgent 配置放在 `~/Library/LaunchAgents/`。 |
+| **写入的文件** | 图标缓存放在 `$TMPDIR/agy-open-with-icons`，锁文件和日志放在 `~/.gemini/cache/agy-open-with/`。 |
 | **网络** | 不联网，没有遥测，也不调用任何远程服务。 |
 
 > [!WARNING]
@@ -135,12 +140,14 @@ agy-open-with 用的是**运行时 CDP 注入**，不在插件沙箱里运行，
 
 ## 常用命令
 
+开发时在仓库目录里使用：
+
 ```bash
-npm run install:local    # 干净复制运行文件 + 安装/重启 LaunchAgent
-npm run dev:sync         # 把运行目录软链到本仓库，方便开发
-npm run status           # 查看安装和 LaunchAgent 状态（JSON）
+npm run dev:sync         # 把插件目录软链到本仓库，并重启后台进程
+npm run install:local    # 把插件干净复制到 ~/.gemini/config/plugins，并重启后台进程
+npm run status           # 查看插件安装和后台进程状态（JSON）
 npm run diagnose         # 查看 CDP 连接目标、注入版本、接口状态（JSON）
-npm run uninstall:local  # 停止 LaunchAgent 并删除运行文件
+npm run uninstall:local  # 停止后台进程并删除已安装的插件
 npm test                 # 跑单元测试（node --test，零依赖）
 ```
 
@@ -149,9 +156,17 @@ npm test                 # 跑单元测试（node --test，零依赖）
 <details>
 <summary><b>菜单里没有出现系统应用</b></summary>
 
-1. 运行 `npm run diagnose`。如果 `ports` 是空的，说明 Antigravity 启动时没带 `--remote-debugging-port`。
-2. 找一个 `"matched": true` 的连接目标，看它的 `enhancerVersion` 是不是 `null`。
-3. 查看 `~/.gemini/cache/agy-open-with/bridge.err.log`。如果里面有 `Node.js >= 22 is required`，说明 LaunchAgent 用到了旧版 Node。升级 Node 后重新运行 `npm run install:local`。
+1. 先新建一个对话。后台进程是由插件的 `SessionStart` 钩子启动的。
+2. 运行 `npm run diagnose`。如果 `ports` 是空的，说明 Antigravity 启动时没带 `--remote-debugging-port`。如果 `daemon` 是 `null`，说明钩子没把后台进程拉起来（见下一条）。
+3. 找一个 `"matched": true` 的连接目标，看它的 `enhancerVersion` 是不是 `null`。
+4. 查看 `~/.gemini/cache/agy-open-with/bridge.err.log`。
+
+</details>
+
+<details>
+<summary><b>我用的是 nvm / fnm / volta</b></summary>
+
+钩子直接运行 `node`，用的是 Antigravity 进程看到的 `PATH`。从程序坞启动的应用，可能找不到版本管理器装的 Node。如果后台进程一直起不来，可以全局装一个 Node ≥ 22（比如 `brew install node`），或者在 `node -v` 显示 22 以上的终端里启动 Antigravity。
 
 </details>
 
@@ -163,9 +178,9 @@ npm test                 # 跑单元测试（node --test，零依赖）
 </details>
 
 <details>
-<summary><b>我用的是 nvm / fnm / volta</b></summary>
+<summary><b>想用回 Antigravity 自带的右键菜单</b></summary>
 
-如果 `/opt/homebrew/bin/node` 或 `/usr/local/bin/node` 存在且版本 ≥ 22，安装脚本会优先用它们。否则会把你运行安装命令时用的那个 Node 的路径写进 LaunchAgent。以后如果你删掉了这个 Node 版本，重新运行一次 `npm run install:local` 就行。
+右键文件链接时按住 **Shift**，或者在 **Customizations → Plugins** 里关掉这个插件。
 
 </details>
 
@@ -173,14 +188,17 @@ npm test                 # 跑单元测试（node --test，零依赖）
 
 ```text
 agy-open-with/
+├── plugin.json                   # Antigravity 插件清单
+├── hooks.json                    # SessionStart 钩子 -> ensure_daemon.mjs
 ├── src/
 │   ├── core/open_with.mjs        # 系统应用发现、图标缓存、白名单、安全启动
 │   └── bridge/
+│       ├── ensure_daemon.mjs     # 钩子入口：启动或升级唯一的后台进程
 │       ├── bridge_daemon.mjs     # CDP 桥接（不监听端口）+ --diagnose
-│       ├── menu_enhancer.js      # 接管 "Open In >" 和右侧栏 ⋮ 菜单
-│       ├── menu_enhancer.css     # 跟随主题的菜单样式
-│       └── install.mjs           # macOS LaunchAgent 安装/重启/状态/卸载
-├── scripts/install.mjs           # 本地安装和 --link 开发同步命令
+│       ├── runtime.mjs           # 锁文件、状态目录、清理旧版 LaunchAgent
+│       ├── menu_enhancer.js      # 右键菜单、船板 "Open In >"、右侧栏 ⋮ 菜单
+│       └── menu_enhancer.css     # 跟随主题的菜单样式
+├── scripts/install.mjs           # 开发用安装 / --link 同步 / 卸载命令
 ├── tests/open_with.test.mjs      # 零依赖测试
 └── assets/logo.svg
 ```
@@ -190,7 +208,7 @@ agy-open-with/
 欢迎提 Issue 和 PR，尤其欢迎 **Windows 和 Linux 上的实机测试反馈**。
 
 ```bash
-npm run dev:sync   # 修改 src/ 后刷新 Antigravity 窗口即可
+npm run dev:sync   # 把插件软链到本仓库；修改 src/ 后重新运行一次
 npm test
 ```
 

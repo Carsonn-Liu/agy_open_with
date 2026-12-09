@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -238,7 +238,7 @@ test('scripts/install.mjs supports clean --copy and --link modes to a custom tar
     const copyOut = JSON.parse(
       execFileSync(
         process.execPath,
-        [join(REPO_ROOT, 'scripts/install.mjs'), '--copy', '--no-service', '--target', copyTarget, '--json'],
+        [join(REPO_ROOT, 'scripts/install.mjs'), '--copy', '--no-start', '--target', copyTarget, '--json'],
         { encoding: 'utf8' }
       )
     );
@@ -252,7 +252,7 @@ test('scripts/install.mjs supports clean --copy and --link modes to a custom tar
     const linkOut = JSON.parse(
       execFileSync(
         process.execPath,
-        [join(REPO_ROOT, 'scripts/install.mjs'), '--link', '--no-service', '--target', linkTarget, '--json'],
+        [join(REPO_ROOT, 'scripts/install.mjs'), '--link', '--no-start', '--target', linkTarget, '--json'],
         { encoding: 'utf8' }
       )
     );
@@ -271,7 +271,7 @@ test('scripts/install.mjs refuses to wipe the repo or unrelated non-empty direct
   mkdirSync(unrelated);
   writeFileSync(join(unrelated, 'keep.txt'), 'important');
   const run = (target) =>
-    execFileSync(process.execPath, [join(REPO_ROOT, 'scripts/install.mjs'), '--copy', '--no-service', '--target', target, '--json'], {
+    execFileSync(process.execPath, [join(REPO_ROOT, 'scripts/install.mjs'), '--copy', '--no-start', '--target', target, '--json'], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -282,5 +282,41 @@ test('scripts/install.mjs refuses to wipe the repo or unrelated non-empty direct
     assert.equal(existsSync(join(REPO_ROOT, 'package.json')), true);
   } finally {
     rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('plugin.json and hooks.json are a valid Antigravity plugin bundle', () => {
+  const manifest = JSON.parse(readFileSync(join(REPO_ROOT, 'plugin.json'), 'utf8'));
+  const pkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'));
+  const allowed = new Set(['name', 'description', 'logo', 'suggestedPrompts', 'displayName', 'version', 'author', 'homepage', 'repository', 'disabled']);
+  assert.equal(manifest.name, 'agy-open-with');
+  assert.equal(manifest.version, pkg.version, 'plugin.json and package.json versions must match');
+  assert.deepEqual(Object.keys(manifest).filter((k) => !allowed.has(k)), []);
+  assert.equal(existsSync(join(REPO_ROOT, manifest.logo)), true);
+
+  const hooks = JSON.parse(readFileSync(join(REPO_ROOT, 'hooks.json'), 'utf8'));
+  const handlers = hooks['agy-open-with-bridge'].SessionStart;
+  assert.equal(handlers.length, 1);
+  const script = handlers[0].command.replace(/^node\s+/, '');
+  assert.equal(existsSync(join(REPO_ROOT, script)), true, `hook script missing: ${script}`);
+});
+
+test('ensure_daemon hook prints {} and never injects context', () => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'agy-ow-state-'));
+  // Point the lock at a live foreign pid with matching script/version so the hook takes the no-op path.
+  const pkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'));
+  writeFileSync(
+    join(stateDir, 'daemon.json'),
+    JSON.stringify({ pid: process.pid === 1 ? 2 : 1, script: join(REPO_ROOT, 'src/bridge/bridge_daemon.mjs'), version: pkg.version })
+  );
+  try {
+    const out = execFileSync(process.execPath, [join(REPO_ROOT, 'src/bridge/ensure_daemon.mjs')], {
+      encoding: 'utf8',
+      env: { ...process.env, AGY_OW_STATE_DIR: stateDir, HOME: stateDir },
+      cwd: REPO_ROOT,
+    });
+    assert.equal(out, '{}');
+  } finally {
+    rmSync(stateDir, { recursive: true, force: true });
   }
 });
