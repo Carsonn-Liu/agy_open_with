@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +7,7 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
-const CACHE_TTL_MS = 60_000;
+const CACHE_TTL_MS = 300_000;
 const appListCache = new Map(); // cacheKey -> { expiresAt, result }
 const approvedAppTargets = new Set(); // validated app paths / desktop IDs
 
@@ -19,15 +18,6 @@ const MAC_NOISE_PATTERNS = [
   /Helper(?:\s*\([^)]+\))?\.app$/i,
   /\/\.Trash\//i,
 ];
-
-const IGNORED_TREE_ENTRIES = new Set([
-  '.git',
-  'node_modules',
-  '.DS_Store',
-  'Thumbs.db',
-  '__pycache__',
-  '.venv',
-]);
 
 /**
  * Convert a file:// URI or filesystem path to a normalized absolute path.
@@ -139,81 +129,21 @@ export function isApprovedAppTarget(appTarget) {
   return typeof appTarget === 'string' && appTarget.length > 0 && approvedAppTargets.has(appTarget);
 }
 
-/**
- * Extract and cache a 32x32 PNG data URL for a macOS .app bundle using AppKit.
- */
-async function extractMacAppIcons(apps) {
-  if (!apps.length) return apps;
-  const cacheDir = join(tmpdir(), 'agy-open-with-icons');
-  mkdirSync(cacheDir, { recursive: true });
-
-  const missing = [];
-  const fileMap = new Map();
-  for (const app of apps) {
-    let mtime = 0;
-    try {
-      mtime = Math.floor(statSync(app.path).mtimeMs);
-    } catch {}
-    const hash = createHash('sha256').update(`${app.path}:${mtime}`).digest('hex').slice(0, 16);
-    const pngPath = join(cacheDir, `${hash}.png`);
-    fileMap.set(app.path, pngPath);
-    if (!existsSync(pngPath)) {
-      missing.push([app.path, pngPath]);
-    }
-  }
-
-  if (missing.length > 0) {
-    const jxa = [
-      'ObjC.import("AppKit");',
-      'function run(argv) {',
-      '  const ws = $.NSWorkspace.sharedWorkspace;',
-      '  const pairs = JSON.parse(argv[0]);',
-      '  for (const [appPath, outPath] of pairs) {',
-      '    try {',
-      '      const img = ws.iconForFile(appPath);',
-      '      if (!img) continue;',
-      '      const size = $.NSMakeSize(32, 32);',
-      '      const rep = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(null, 32, 32, 8, 4, true, false, $.NSDeviceRGBColorSpace, 0, 0);',
-      '      $.NSGraphicsContext.saveGraphicsState;',
-      '      const ctx = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep);',
-      '      $.NSGraphicsContext.setCurrentContext(ctx);',
-      '      img.drawInRectFromRectOperationFraction($.NSMakeRect(0, 0, 32, 32), $.NSZeroRect, $.NSCompositingOperationSourceOver, 1.0);',
-      '      $.NSGraphicsContext.restoreGraphicsState;',
-      '      const png = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}));',
-      '      if (png) png.writeToFileAtomically(outPath, true);',
-      '    } catch (e) {}',
-      '  }',
-      '  return "ok";',
-      '}',
-    ].join('\n');
-
-    try {
-      await execFileAsync('osascript', ['-l', 'JavaScript', '-e', jxa, JSON.stringify(missing)], {
-        timeout: 6000,
-      });
-    } catch {
-      // Icons are purely cosmetic; ignore extraction failures.
-    }
-  }
-
-  return apps.map((app) => {
-    const pngPath = fileMap.get(app.path);
-    if (pngPath && existsSync(pngPath)) {
-      try {
-        const b64 = readFileSync(pngPath).toString('base64');
-        return { ...app, iconDataUrl: `data:image/png;base64,${b64}` };
-      } catch {}
-    }
-    return app;
-  });
-}
-
 async function discoverMacApps(filePath, { includeIcons = false } = {}) {
+  const cacheDir = includeIcons ? join(tmpdir(), 'agy-open-with-icons') : '';
+  if (includeIcons) {
+    mkdirSync(cacheDir, { recursive: true });
+  }
+
+  // Single JXA call discovers OS-registered apps AND extracts any uncached 32x32 PNG icons.
   const jxa = [
     'ObjC.import("AppKit");',
+    'ObjC.import("Foundation");',
     'function run(argv) {',
     '  const filePath = argv[0];',
+    '  const cacheDir = argv[1] || "";',
     '  const ws = $.NSWorkspace.sharedWorkspace;',
+    '  const fm = $.NSFileManager.defaultManager;',
     '  const url = $.NSURL.fileURLWithPath(filePath);',
     '  const defUrl = ws.URLForApplicationToOpenURL(url);',
     '  const defPath = defUrl ? ObjC.unwrap(defUrl.path) : "";',
@@ -223,19 +153,55 @@ async function discoverMacApps(filePath, { includeIcons = false } = {}) {
     '  for (let i = 0; i < count; i++) {',
     '    const p = ObjC.unwrap(urls.objectAtIndex(i).path);',
     '    const seg = p.split("/").pop() || p;',
-    '    out.push({ name: seg.replace(/\\.app$/i, ""), path: p, isDefault: p === defPath });',
+    '    const entry = { name: seg.replace(/\\.app$/i, ""), path: p, isDefault: p === defPath };',
+    '    if (cacheDir && p.endsWith(".app") && !/\\/Library\\/Caches\\/|\\/node_modules\\/|Helper(?:\\s*\\([^)]+\\))?\\.app$|\\/\\.Trash\\//i.test(p)) {',
+    '      try {',
+    '        const attrs = fm.attributesOfItemAtPathError(p, null);',
+    '        const mod = attrs ? Math.floor(attrs.objectForKey($.NSFileModificationDate).timeIntervalSince1970) : 0;',
+    '        const key = (p + ":" + mod).replace(/[^A-Za-z0-9._-]/g, "_").slice(-120);',
+    '        const outPath = cacheDir + "/" + key + ".png";',
+    '        if (!fm.fileExistsAtPath(outPath)) {',
+    '          const img = ws.iconForFile(p);',
+    '          if (img) {',
+    '            const rep = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(null, 32, 32, 8, 4, true, false, $.NSDeviceRGBColorSpace, 0, 0);',
+    '            $.NSGraphicsContext.saveGraphicsState;',
+    '            const ctx = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep);',
+    '            $.NSGraphicsContext.setCurrentContext(ctx);',
+    '            img.drawInRectFromRectOperationFraction($.NSMakeRect(0, 0, 32, 32), $.NSZeroRect, $.NSCompositingOperationSourceOver, 1.0);',
+    '            $.NSGraphicsContext.restoreGraphicsState;',
+    '            const png = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}));',
+    '            if (png) png.writeToFileAtomically(outPath, true);',
+    '          }',
+    '        }',
+    '        if (fm.fileExistsAtPath(outPath)) entry.iconFile = outPath;',
+    '      } catch (e) {}',
+    '    }',
+    '    out.push(entry);',
     '  }',
     '  return JSON.stringify(out);',
     '}',
   ].join('\n');
 
-  const { stdout } = await execFileAsync('osascript', ['-l', 'JavaScript', '-e', jxa, filePath], {
+  const { stdout } = await execFileAsync('osascript', ['-l', 'JavaScript', '-e', jxa, filePath, cacheDir], {
     timeout: 6000,
   });
   const parsed = JSON.parse((stdout || '[]').trim() || '[]');
+  const iconFileByPath = new Map();
+  for (const item of parsed) {
+    if (item?.path && item?.iconFile) iconFileByPath.set(item.path.toLowerCase(), item.iconFile);
+  }
   let apps = filterMacApps(parsed);
   if (includeIcons && apps.length > 0) {
-    apps = await extractMacAppIcons(apps);
+    apps = apps.map((app) => {
+      const pngPath = iconFileByPath.get(app.path.toLowerCase());
+      if (pngPath && existsSync(pngPath)) {
+        try {
+          const b64 = readFileSync(pngPath).toString('base64');
+          return { ...app, iconDataUrl: `data:image/png;base64,${b64}` };
+        } catch {}
+      }
+      return app;
+    });
   }
   return {
     platform: 'darwin',
@@ -522,44 +488,6 @@ export async function revealInFileManager(targetPath, { allowedRoots = [], platf
     }
   }
   return { ok: true, path: validated.path };
-}
-
-/**
- * Safely list direct children of a directory within allowedRoots for the MCP App file browser.
- */
-export function listDirectoryEntries(dirPath, { allowedRoots = [], showHidden = false } = {}) {
-  const validated = validateTargetPath(dirPath, { allowedRoots, allowDirectory: true });
-  if (!validated.isDirectory) {
-    throw new Error(`Not a directory: ${validated.path}`);
-  }
-  const entries = readdirSync(validated.path, { withFileTypes: true });
-  const items = [];
-  for (const entry of entries) {
-    if (!showHidden && (entry.name.startsWith('.') || IGNORED_TREE_ENTRIES.has(entry.name))) {
-      continue;
-    }
-    const fullPath = join(validated.path, entry.name);
-    let size = 0;
-    let mtimeMs = 0;
-    try {
-      const st = statSync(fullPath);
-      size = st.size;
-      mtimeMs = st.mtimeMs;
-    } catch {}
-    items.push({
-      name: entry.name,
-      path: fullPath,
-      isDirectory: entry.isDirectory(),
-      ext: entry.isDirectory() ? '' : extname(entry.name).toLowerCase(),
-      size,
-      mtimeMs,
-    });
-  }
-  items.sort((a, b) => {
-    if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
-    return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
-  });
-  return { dir: validated.path, items };
 }
 
 export function clearAppDiscoveryCache() {

@@ -1,0 +1,169 @@
+/* agy-open-with native menu enhancer styles */
+
+/* Shared tokens inside Chuanban context menu (.ag-ctx-card) */
+.ag-ow-sep {
+  height: 1px;
+  margin: 4px 5px;
+  background: var(--ag-ctx-sep, var(--border, rgba(127, 127, 127, 0.22)));
+}
+
+.ag-ow-section {
+  padding: 3.5px 8px 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ag-ctx-muted, var(--muted-foreground, #7a7a7a));
+  pointer-events: none;
+  user-select: none;
+}
+
+.ag-ow-icon {
+  width: 15px;
+  height: 15px;
+  border-radius: 3px;
+  object-fit: contain;
+  display: block;
+  flex: none;
+}
+
+.ag-ctx-card .ag-ow-icon.ag-ctx-icon {
+  width: 15px;
+  height: 15px;
+  border-radius: 3px;
+}
+
+.ag-ow-fallback-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  font-size: 11px;
+  line-height: 1;
+  flex: none;
+}
+
+.ag-ow-badge {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 1.35;
+  font-weight: 500;
+  color: var(--ag-ctx-muted, var(--muted-foreground, #6b7280));
+  background: color-mix(in srgb, currentColor 11%, transparent);
+  flex: none;
+}
+
+/* Surface 2: Side-pane file viewer three-dot (⋮) dropdown menu */
+.ag-ow-more-container {
+  display: flex;
+  flex-direction: column;
+}
+
+.ag-ow-more-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border, color-mix(in srgb, currentColor 12%, transparent));
+}
+
+.ag-ow-more-section {
+  padding: 3px 10px 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted-foreground, color-mix(in srgb, currentColor 55%, transparent));
+  pointer-events: none;
+  user-select: none;
+}
+
+.ag-ow-more-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  user-select: none;
+  outline: none;
+}
+
+.ag-ow-more-item:hover:not([aria-disabled="true"]),
+.ag-ow-more-item[data-highlighted]:not([aria-disabled="true"]) {
+  background: var(--accent, color-mix(in srgb, currentColor 8%, transparent));
+}
+
+.ag-ow-more-item[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ag-ow-more-icon {
+  width: 16px;
+  height: 16px;
+  border-radius: 3.5px;
+  object-fit: contain;
+  display: block;
+  flex: none;
+}
+
+.ag-ow-more-fallback-icon {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  line-height: 1;
+  flex: none;
+  opacity: 0.78;
+}
+
+.ag-ow-more-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Standalone fallback context menu (non-Chuanban users) */
+.ag-ow-standalone-menu {
+  position: fixed;
+  z-index: 2147483640;
+  min-width: 210px;
+  max-width: 280px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--popover, var(--card, #ffffff));
+  color: var(--popover-foreground, var(--foreground, #1f2328));
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2), 0 1px 4px rgba(0, 0, 0, 0.08);
+  font: 12.5px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+}
+
+.ag-ow-standalone-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ag-ow-standalone-item:hover:not(:disabled) {
+  background: var(--accent, rgba(127, 127, 127, 0.14));
+}
+
+.ag-ow-standalone-item:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

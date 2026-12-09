@@ -1,58 +1,88 @@
+<p align="center">
+  <img src="assets/logo.svg" width="72" height="72" alt="agy-open-with logo" />
+</p>
+
 # agy-open-with
 
 **English** · [简体中文](README.zh-CN.md)
 
-A cross-platform **Open With (External Apps)** plugin for **Google Antigravity**—open any workspace file (`.pdf`, `.psd`, `.docx`, images, design files, etc.) in any OS-registered desktop application (such as **PdfCraft**, **Preview**, **PhotoCraft**, or **Word**), not just code editors.
+A lightweight, **zero-dependency** native **Open With (External Apps)** enhancer for **Google Antigravity**—open any file produced or viewed in Antigravity (`.pdf`, `.psd`, `.docx`, images, spreadsheets, design files, etc.) directly in any OS-registered desktop application (such as **PdfCraft**, **Preview**, **PhotoCraft**, **Word**, **Keynote**) instead of being limited to code editors.
 
-Built around a **shared zero-dependency core engine** with **two opt-in modes** in one repository:
+No extra sidebars, no MCP prompt/tool overhead, no `.asar` patching, no open TCP ports, and no `npm install` required.
 
-| Mode | Security Boundary | Experience | Best For |
-| :--- | :---: | :--- | :--- |
-| **Mode 1 (Default)**<br>Official MCP App Plugin | 🟢 **Standard Sandboxed**<br>Zero CDP, zero TCP ports, SEP-1865 | Side-pane **Open With** file explorer with right-click OS apps + `open_file_externally` / `list_open_with_apps` / `reveal_in_file_manager` MCP tools | Users who want 100% official protocol compliance and zero host injection |
-| **Mode 2 (Opt-in)**<br>Native `Open In >` Menu Enhancer | 🔵 **Extended Scope**<br>Local `DevToolsActivePort` binding, zero `.asar` patching, zero open ports | Dynamically appends OS-registered apps (with real macOS icons, Default badge, and "Choose Other App…") directly into Antigravity / Chuanban's right-click **`Open In >`** menu | Users who want native right-click external launching directly on file links |
+## Two Native Entrypoints
 
-## Features
+1. **Chat & File Link Right-Click → `Open In >` (`System Apps`)**
+   - Dynamically appends OS-registered desktop applications (with real macOS icons, `Default` badge, and **Choose Other App…**) directly into Antigravity / Chuanban's right-click **`Open In >`** submenu.
+   - Automatically falls back to a native-styled standalone menu when Chuanban's context menu is not installed.
+2. **Side-Pane File Viewer `⋮` Menu → `Open With`**
+   - Open any file in Antigravity's side pane and click the top-right **`⋮`** three-dot menu: all OS-registered apps for that file appear directly below **`Reveal in Finder`** with one-click launch (lists with >6 apps neatly collapse behind `Show N more…`).
+
+## Highlights
 
 - **Dynamic OS App Discovery (Zero Hardcoded App Lists)**
-  - **macOS**: AppKit `NSWorkspace.URLsForApplicationsToOpenURL` + cached 32×32 PNG icon extraction + native app picker.
-  - **Windows**: Registry `OpenWithProgids` / `UserChoice` discovery + native `OpenAs_RunDLL` picker.
-  - **Linux**: `xdg-mime` + `.desktop` handler discovery + `gtk-launch`.
+  - **macOS** *(live-verified)*: Single-pass AppKit `NSWorkspace.URLsForApplicationsToOpenURL` + disk-cached 32×32 PNG app icons + native app picker (`osascript`).
+  - **Windows** *(unit-tested)*: Registry `OpenWithProgids` / `UserChoice` discovery + native `OpenAs_RunDLL` picker.
+  - **Linux** *(unit-tested)*: `xdg-mime` + `.desktop` handler discovery + `gtk-launch`.
+- **Zero Overhead & Non-Intrusive**
+  - Uses local `DevToolsActivePort` + `Runtime.addBinding('__agOpenWithRpc')` (zero listening ports, CSP-safe).
+  - Zero `subtree: true` `MutationObserver`s on `#root`; event-driven top-bar scanning keeps idle renderer at full frame rate and daemon CPU near `0%`.
 - **Security Hardened**
   - Strict `execFile` invocations everywhere (zero shell interpolation).
   - Server-side allowlist enforcement for application launching.
-  - Canonical symlink-aware workspace boundary validation.
-- **Zero Runtime Dependencies**
-  - `src/core/open_with.mjs` and `src/mcp/server.mjs` rely strictly on Node.js 20+ built-ins; the UI bundles into a single CSP-clean `dist/app.html`.
+  - Canonical symlink-aware path validation.
+- **Zero Dependencies**
+  - Runs strictly on Node.js 20+ built-ins—clone and install immediately without `npm install`.
+
+## Prerequisites
+
+- **Node.js >= 20**
+- Antigravity running with local `DevToolsActivePort` enabled (already active out of the box if you use `chuanban-antigravity-theme-patch`, or start Antigravity with `--remote-debugging-port=0`).
 
 ## Quick Start
 
-### Mode 1: Official MCP App Plugin (Default)
+### macOS (One-Command LaunchAgent Install)
 
 ```bash
-git clone <your-repo-url> ~/.gemini/config/plugins/agy-open-with
-cd ~/.gemini/config/plugins/agy-open-with
-npm install && npm run build
+git clone https://github.com/Carsonn-Liu/agy_open_with.git
+cd agy_open_with
+npm run install:local
 ```
 
-Reload Antigravity, then open **Open With** from the auxiliary pane `+` menu (or ask the agent to open a file externally).
+This copies the runtime files into `~/.local/share/agy-open-with` and installs + starts the `com.agy-open-with.native-menu-bridge` LaunchAgent. No Antigravity restart is needed—menus are enhanced within seconds.
 
-### Mode 2: Native `Open In >` Menu Enhancer (Optional)
-
-Requires Antigravity running with `DevToolsActivePort` (already active if you use `chuanban-antigravity-theme-patch`).
+### Useful Commands
 
 ```bash
-# macOS LaunchAgent install / status / uninstall
-node ~/.gemini/config/plugins/agy-open-with/extras/native-menu/install.mjs install --json
-node ~/.gemini/config/plugins/agy-open-with/extras/native-menu/install.mjs status --json
-node ~/.gemini/config/plugins/agy-open-with/extras/native-menu/install.mjs uninstall --json
+npm run dev:sync         # Symlink ~/.local/share/agy-open-with -> this repo for instant dev iteration
+npm run status           # Check install & LaunchAgent status (JSON)
+npm run diagnose         # Inspect CDP target attachment and enhancer version (JSON)
+npm run uninstall:local  # Cleanly stop & remove the LaunchAgent and local runtime files
+npm test                 # Run unit tests (Node built-in test runner, zero deps)
 ```
 
-## Development & Tests
+### Windows / Linux
+
+Auto-service installation currently supports macOS LaunchAgent. On Windows or Linux, run the bridge daemon directly (or register it with your OS startup manager):
 
 ```bash
-npm install
-npm run build
-npm test
+node src/bridge/bridge_daemon.mjs
+```
+
+## Project Layout
+
+```text
+agy-open-with/
+├── src/
+│   ├── core/open_with.mjs         # Cross-platform OS app discovery, icon cache & safe execFile launcher
+│   └── bridge/
+│       ├── bridge_daemon.mjs      # Zero-port DevToolsActivePort CDP bridge + --diagnose
+│       ├── menu_enhancer.js       # Hooks (1) right-click Open In > & (2) side-pane ⋮ menu
+│       ├── menu_enhancer.css      # Theme-aware styles matching Chuanban & Antigravity menus
+│       └── install.mjs            # macOS LaunchAgent install / restart / status / uninstall
+├── scripts/install.mjs            # Local install & --link dev sync CLI
+├── tests/open_with.test.mjs       # Zero-dependency Node test suite
+└── assets/logo.svg
 ```
 
 ## License

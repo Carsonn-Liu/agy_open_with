@@ -1,20 +1,22 @@
 {
   "name": "agy-open-with",
   "version": "0.1.0",
-  "description": "Cross-platform Open With external app launcher plugin for Google Antigravity (Official MCP App + optional native Open In menu enhancer).",
+  "description": "Zero-dependency native Open With external app launcher for Google Antigravity (chat right-click Open In > menu + side-pane file viewer ⋮ menu).",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Carsonn-Liu/agy_open_with.git"
+  },
   "engines": {
     "node": ">=20.0.0"
   },
   "scripts": {
-    "build": "node scripts/build-ui.mjs",
-    "test": "node --test tests/open_with.test.mjs"
-  },
-  "dependencies": {
-    "@modelcontextprotocol/ext-apps": "^1.0.0"
-  },
-  "devDependencies": {
-    "esbuild": "^0.25.0"
+    "test": "node --test tests/open_with.test.mjs",
+    "install:local": "node scripts/install.mjs --copy",
+    "dev:sync": "node scripts/install.mjs --link",
+    "uninstall:local": "node scripts/install.mjs --uninstall",
+    "status": "node scripts/install.mjs --status --json",
+    "diagnose": "node src/bridge/bridge_daemon.mjs --diagnose"
   }
 }

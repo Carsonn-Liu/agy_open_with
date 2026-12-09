@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
- * Opt-in installer/uninstaller for Mode 2 (Native Open In > menu enhancer).
+ * Background service installer/uninstaller for agy-open-with.
  * macOS: registers a lightweight LaunchAgent running bridge_daemon.mjs.
  * Usage:
- *   node extras/native-menu/install.mjs <install|uninstall|status> [--json]
+ *   node src/bridge/install.mjs <install|restart|uninstall|status> [--json]
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -60,6 +60,19 @@ function getUid() {
   return typeof process.getuid === 'function' ? process.getuid() : '';
 }
 
+function sleepMs(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function isServiceLoaded(domain) {
+  try {
+    execFileSync('launchctl', ['print', `${domain}/${LABEL}`], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function queryDarwinStatus() {
   const installed = existsSync(PLIST_PATH);
   let running = false;
@@ -87,8 +100,44 @@ function installDarwin() {
   try {
     execFileSync('launchctl', ['bootout', `${domain}/${LABEL}`], { stdio: 'ignore' });
   } catch {}
-  execFileSync('launchctl', ['bootstrap', domain, PLIST_PATH], { stdio: 'inherit' });
+  for (let i = 0; i < 15; i++) {
+    if (!isServiceLoaded(domain)) break;
+    sleepMs(150);
+  }
+  let lastErr = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      execFileSync('launchctl', ['bootstrap', domain, PLIST_PATH], { stdio: 'pipe' });
+      lastErr = null;
+      break;
+    } catch (err) {
+      lastErr = err;
+      sleepMs(250);
+    }
+  }
+  if (lastErr) throw lastErr;
+  for (let i = 0; i < 10; i++) {
+    const st = queryDarwinStatus();
+    if (st.running) return { ok: true, action: 'install', ...st };
+    sleepMs(100);
+  }
   return { ok: true, action: 'install', ...queryDarwinStatus() };
+}
+
+function restartDarwin() {
+  const domain = `gui/${getUid()}`;
+  if (existsSync(PLIST_PATH) && isServiceLoaded(domain)) {
+    try {
+      execFileSync('launchctl', ['kickstart', '-k', `${domain}/${LABEL}`], { stdio: 'pipe' });
+      for (let i = 0; i < 10; i++) {
+        const st = queryDarwinStatus();
+        if (st.running) return { ok: true, action: 'restart', ...st };
+        sleepMs(100);
+      }
+      return { ok: true, action: 'restart', ...queryDarwinStatus() };
+    } catch {}
+  }
+  return installDarwin();
 }
 
 function uninstallDarwin() {
@@ -117,6 +166,7 @@ if (process.platform !== 'darwin') {
 
 let res;
 if (cmd === 'install') res = installDarwin();
+else if (cmd === 'restart') res = restartDarwin();
 else if (cmd === 'uninstall') res = uninstallDarwin();
 else res = queryDarwinStatus();
 

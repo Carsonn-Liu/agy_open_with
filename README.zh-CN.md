@@ -1,75 +1,90 @@
+<p align="center">
+  <img src="assets/logo.svg" width="72" height="72" alt="agy-open-with logo" />
+</p>
+
 # agy-open-with
 
 [English](README.md) · **简体中文**
 
-为 **Google Antigravity** 打造的跨平台 **「打开方式（Open With）」** 插件——让任意工作区文件（如 `.pdf`、`.psd`、`.docx`、图片、设计稿等）可以直接用系统里已安装的外部桌面应用打开（例如 **PdfCraft**、**Preview**、**PhotoCraft**、**Word** 等），不再局限于代码编辑器。
+为 **Google Antigravity** 打造的极简、**零依赖**原生 **「打开方式（Open With）」** 增强工具——让对话里产出或右侧栏预览的任意文件（`.pdf`、`.psd`、`.docx`、图片、表格、设计稿等），都可以直接调用系统里已安装的外部桌面应用打开（如 **PdfCraft**、**Preview**、**PhotoCraft**、**Word** 等），不再局限于代码编辑器。
 
-本项目采用 **「共享零依赖核心 + 两种可选使用模式」** 架构，你可以按自己的习惯与安全边界自由选择：
+无多余侧栏面板、无 Agent MCP 工具/上下文开销、零改 `.asar`、零监听端口、无需 `npm install`。
 
-| 模式 | 安全边界 | 使用体验 | 适用人群 |
-| :--- | :---: | :--- | :--- |
-| **模式一（默认）**<br>官方 MCP App 插件 | 🟢 **Standard Sandboxed**<br>零 CDP、零监听端口、纯官方协议 | 在右侧 `+` 菜单打开 **Open With** 面板浏览文件树并右键选任意外部 App；同时给 Agent 提供 `open_file_externally` 等 MCP 工具 | 希望 100% 遵循官方协议、零侵入、不想开调试端口的用户 |
-| **模式二（可选）**<br>原生右键 `Open In >` 菜单增强 | 🔵 **Extended Scope**<br>通过本机 `DevToolsActivePort` 注入，零改包、零端口 | 直接在 AGY（及船板主题）**原生的文件右键 `Open In >`** 菜单里追加「系统打开方式」列表（含 macOS 真实应用图标、默认标记、`选择其他应用…`） | 习惯直接在对话/原生文件链接上右键打开外部 App、且已开启 CDP（如船板用户）的用户 |
+## 两大原生入口
 
----
+1. **对话文件链接右键 → `Open In >`（系统打开方式 / System Apps）**
+   - 直接在 Antigravity / 船板主题原生的文件右键 **`Open In >`** 子菜单下追加系统可用应用（带真实 macOS 应用图标、`Default` 默认标记、`选择其他应用…`）。
+   - 未安装船板主题时，右键 `file://` 文件链接会自动弹出原生风格独立菜单。
+2. **右侧栏文件预览顶部 `⋮` 三点菜单 → `Open With`**
+   - 在右侧栏打开任意 PDF / 图片 / Markdown / 代码文件后，点击右上角 **`⋮`**，直接在 **`Reveal in Finder`** 下方展示本机可打开该文件的全部应用，一键唤起（超过 6 个应用时自动折叠为 `Show N more…`）。
 
 ## 核心特性
 
-- **系统原生「打开方式」自动发现（非写死列表）**：
-  - **macOS**：调用 AppKit `NSWorkspace.URLsForApplicationsToOpenURL`，与 Finder 右键「打开方式」一致，自动带出 `PdfCraft`、`Preview`、`PhotoCraft`、`Word` 等并提取缓存 32×32 原生应用图标。
-  - **Windows**：读取注册表 `OpenWithProgids` / `UserChoice`，并支持拉起原生 `OpenAs_RunDLL`「选择其他应用」窗口。
-  - **Linux**：基于 `xdg-mime` 与 `.desktop` 文件解析。
-- **严格安全边界**：
-  - 全链路使用 `execFile`（零 shell 字符串拼接，防文件名命令注入）。
-  - 服务端严格维护已发现应用的白名单，拒绝执行未授权的任意可执行文件。
-  - 符号链接规范化校验，阻断目录穿越。
-- **零运行时依赖**：构建好的单文件 `dist/app.html` 已内置，MCP 服务端与核心引擎仅依赖 Node.js 20+ 内置模块。
+- **系统原生「打开方式」自动发现（非写死列表）**
+  - **macOS**（已实机验证）：单次 JXA 调用 AppKit `NSWorkspace.URLsForApplicationsToOpenURL`，同步提取并磁盘缓存 32×32 PNG 原生图标，支持系统「选择其他应用」弹窗。
+  - **Windows**（已通过命令构建单测）：读取注册表 `OpenWithProgids` / `UserChoice`，支持拉起原生 `OpenAs_RunDLL`。
+  - **Linux**（已通过命令构建单测）：基于 `xdg-mime` + `.desktop` 解析与 `gtk-launch`。
+- **低开销、不卡顿**
+  - 基于本机 `DevToolsActivePort` + `Runtime.addBinding('__agOpenWithRpc')` 通信，零开放端口、不触发 CSP 拦截。
+  - 页面主体 `#root` 零 `subtree: true` 监听；侧栏 `⋮` 菜单采用顶部栏事件驱动按需扫描，后台进程 CPU 接近 `0%`。
+- **安全边界**
+  - 全链路严格使用 `execFile`（零 shell 拼接，防文件名注入）。
+  - 服务端维护已发现应用白名单，拒绝执行未授权可执行文件。
+  - 符号链接规范化校验，支持路径边界检查。
+- **零外部依赖**
+  - 仅使用 Node.js 20+ 内置模块，克隆后无需 `npm install` 即可直接安装与运行测试。
 
----
+## 前置条件
 
-## 安装方式
+- **Node.js >= 20**
+- Antigravity 已生成 `DevToolsActivePort`（如果你已使用船板主题补丁，默认已开启；否则启动 Antigravity 时加上 `--remote-debugging-port=0`）。
 
-### 一、安装模式一（🟢 官方零 CDP 插件，推荐所有用户）
+## 快速安装
 
-将仓库复制到 Antigravity 插件目录即可（首次源码安装如需自行构建 UI，可执行 `npm install && npm run build`）：
-
-```bash
-git clone <your-repo-url> ~/.gemini/config/plugins/agy-open-with
-# 如仓库未包含预构建产物 dist/app.html，再运行：
-cd ~/.gemini/config/plugins/agy-open-with && npm install && npm run build
-```
-
-然后重启或重载一次 Antigravity：
-- 在右侧边栏 `+` 菜单打开 **Open With**，右键任意文件即可选择系统里所有可用外部应用；
-- 也可以在对话里直接让 Agent 调用 `open_file_externally`（例如：“用 PdfCraft 打开这份 PDF”）。
-
-### 二、按需开启模式二（🔵 原生右键 `Open In >` 菜单增强）
-
-> 前置条件：Antigravity 已通过 `DevToolsActivePort` 开启本地调试端口（如果你已经装了船板主题补丁，默认已就绪）。
-
-**macOS 一键安装后台桥接服务（LaunchAgent）：**
+### macOS（一键安装 LaunchAgent 后台服务）
 
 ```bash
-node ~/.gemini/config/plugins/agy-open-with/extras/native-menu/install.mjs install --json
+git clone https://github.com/Carsonn-Liu/agy_open_with.git
+cd agy_open_with
+npm run install:local
 ```
 
-安装完成后无需重启 Antigravity，几秒内生效：
-- **配合船板主题**：右键任意文件链接 → 悬停 **`Open In >`（打开方式）**，下方自动追加 **「系统打开方式」** 分区（如 `PdfCraft（默认）`、`Preview`、`选择其他应用…`）。
-- **无船板主题**：右键对话中的 `file://` 文件链接时自动弹出独立「打开方式」菜单。
+脚本会将运行文件同步至 `~/.local/share/agy-open-with` 并注册启动 `com.agy-open-with.native-menu-bridge` 后台服务。**无需重启 Antigravity**，几秒内自动热生效。
 
-**查看状态 / 无损卸载模式二：**
+### 常用命令
 
 ```bash
-node ~/.gemini/config/plugins/agy-open-with/extras/native-menu/install.mjs status --json
-node ~/.gemini/config/plugins/agy-open-with/extras/native-menu/install.mjs uninstall --json
+npm run dev:sync         # 开发软链模式（~/.local/share/agy-open-with -> 当前仓库）并重启服务
+npm run status           # 查看安装状态与后台服务 PID（JSON）
+npm run diagnose         # 诊断 CDP 连接目标与注入版本（JSON）
+npm run uninstall:local  # 无损停止并卸载 LaunchAgent 与本地运行文件
+npm test                 # 运行零依赖单元测试（Node 内置 test runner）
 ```
 
----
+### Windows / Linux
 
-## 开发与测试
+目前自动托管服务支持 macOS LaunchAgent；在 Windows 或 Linux 上可直接前台/开机自启运行桥接进程：
 
 ```bash
-npm install
-npm run build   # 打包单文件 CSP-safe MCP App (dist/app.html)
-npm test        # 运行核心引擎、安全边界与 MCP 协议测试
+node src/bridge/bridge_daemon.mjs
 ```
+
+## 目录结构
+
+```text
+agy-open-with/
+├── src/
+│   ├── core/open_with.mjs         # 跨平台应用发现、图标缓存与安全 execFile 启动核心
+│   └── bridge/
+│       ├── bridge_daemon.mjs      # 零端口 DevToolsActivePort 桥接守护进程 + --diagnose
+│       ├── menu_enhancer.js       # 增强 (1) 右键 Open In > 与 (2) 侧栏 ⋮ 菜单
+│       ├── menu_enhancer.css      # 适配船板与 Antigravity 原生暗/亮色主题样式
+│       └── install.mjs            # macOS LaunchAgent 安装 / 重启 / 状态 / 卸载
+├── scripts/install.mjs            # 本地安装与 --link 开发同步脚本
+├── tests/open_with.test.mjs       # 零依赖 Node 单元测试
+└── assets/logo.svg
+```
+
+## 开源协议
+
+[MIT](LICENSE)

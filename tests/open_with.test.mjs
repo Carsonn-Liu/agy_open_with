@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, lstatSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   approveAppTargets,
   buildOpenCommand,
@@ -11,11 +13,13 @@ import {
   filterMacApps,
   isApprovedAppTarget,
   isPathInsideRoots,
-  listDirectoryEntries,
   normalizePath,
   openFileExternally,
   validateTargetPath,
 } from '../src/core/open_with.mjs';
+import { isAntigravityPageTarget } from '../src/bridge/bridge_daemon.mjs';
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 test('normalizePath handles file:// URIs and plain paths', () => {
   const p = normalizePath('file:///tmp/hello%20world.pdf');
@@ -133,76 +137,66 @@ test('openFileExternally rejects unapproved arbitrary executables in app mode', 
   }
 });
 
-test('listDirectoryEntries sorts folders first and hides dotfiles by default', () => {
-  const base = mkdtempSync(join(tmpdir(), 'agy-ow-dir-'));
-  mkdirSync(join(base, 'sub'));
-  writeFileSync(join(base, 'b.pdf'), '%PDF');
-  writeFileSync(join(base, 'a.txt'), 'hi');
-  writeFileSync(join(base, '.hidden'), 'secret');
-  try {
-    const res1 = listDirectoryEntries(base, { allowedRoots: [base], showHidden: false });
-    assert.deepEqual(res1.items.map((i) => i.name), ['sub', 'a.txt', 'b.pdf']);
-
-    const res2 = listDirectoryEntries(base, { allowedRoots: [base], showHidden: true });
-    assert.ok(res2.items.some((i) => i.name === '.hidden'));
-  } finally {
-    rmSync(base, { recursive: true, force: true });
-  }
+test('isAntigravityPageTarget accepts Antigravity page targets and rejects splash/iframe/devtools', () => {
+  assert.equal(
+    isAntigravityPageTarget({
+      type: 'page',
+      title: 'Antigravity',
+      url: 'https://127.0.0.1:58644/c/abc',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:58642/devtools/page/1',
+    }),
+    true
+  );
+  assert.equal(
+    isAntigravityPageTarget({
+      type: 'page',
+      title: 'splash',
+      url: 'data:text/html,<html></html>',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:58642/devtools/page/2',
+    }),
+    false
+  );
+  assert.equal(
+    isAntigravityPageTarget({
+      type: 'iframe',
+      title: 'plugin://workspace-file-tree',
+      url: 'plugin://workspace-file-tree--panel/',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:58642/devtools/page/3',
+    }),
+    false
+  );
 });
 
-import { handleJsonRpcRequest } from '../src/mcp/server.mjs';
-
-test('MCP server handles initialize, tools/list, resources/list, and resources/read for built UI', async () => {
-  const init = await handleJsonRpcRequest({
-    id: 1,
-    method: 'initialize',
-    params: { protocolVersion: '2025-03-26' },
-  });
-  assert.equal(init.serverInfo.name, 'agy-open-with');
-
-  const toolsRes = await handleJsonRpcRequest({ id: 2, method: 'tools/list' });
-  const names = toolsRes.tools.map((t) => t.name);
-  assert.ok(names.includes('open_with_panel'));
-  assert.ok(names.includes('list_open_with_apps'));
-  assert.ok(names.includes('open_file_externally'));
-  assert.ok(names.includes('reveal_in_file_manager'));
-  assert.ok(names.includes('list_workspace_dir'));
-
-  const panelTool = toolsRes.tools.find((t) => t.name === 'open_with_panel');
-  assert.equal(panelTool._meta.ui.resourceUri, 'ui://open-with/app.html');
-
-  const resList = await handleJsonRpcRequest({ id: 3, method: 'resources/list' });
-  assert.equal(resList.resources[0].uri, 'ui://open-with/app.html');
-
-  const resRead = await handleJsonRpcRequest({
-    id: 4,
-    method: 'resources/read',
-    params: { uri: 'ui://open-with/app.html' },
-  });
-  assert.equal(resRead.contents[0].mimeType, 'text/html;profile=mcp-app');
-  assert.ok(resRead.contents[0].text.includes('<!DOCTYPE html>'));
-  assert.ok(!resRead.contents[0].text.includes('/* __INLINE_JS__ */'));
-});
-
-test('MCP server tools/call handles open_with_panel and list_workspace_dir cleanly', async () => {
-  const base = mkdtempSync(join(tmpdir(), 'agy-ow-mcp-'));
-  writeFileSync(join(base, 'sample.pdf'), '%PDF-1.4\n');
+test('scripts/install.mjs supports clean --copy and --link modes to a custom target', () => {
+  const base = mkdtempSync(join(tmpdir(), 'agy-ow-install-'));
+  const copyTarget = join(base, 'copy-runtime');
+  const linkTarget = join(base, 'link-runtime');
   try {
-    const panelRes = await handleJsonRpcRequest({
-      id: 5,
-      method: 'tools/call',
-      params: { name: 'open_with_panel', arguments: { workspaceDir: base } },
-    });
-    assert.equal(panelRes.isError, undefined);
-    assert.equal(panelRes.structuredContent.items.length, 1);
-    assert.equal(panelRes.structuredContent.items[0].name, 'sample.pdf');
+    const copyOut = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [join(REPO_ROOT, 'scripts/install.mjs'), '--copy', '--no-service', '--target', copyTarget, '--json'],
+        { encoding: 'utf8' }
+      )
+    );
+    assert.equal(copyOut.ok, true);
+    assert.equal(copyOut.action, 'copy');
+    assert.equal(existsSync(join(copyTarget, 'src/core/open_with.mjs')), true);
+    assert.equal(existsSync(join(copyTarget, 'src/bridge/bridge_daemon.mjs')), true);
+    assert.equal(existsSync(join(copyTarget, 'src/bridge/menu_enhancer.js')), true);
+    assert.equal(existsSync(join(copyTarget, 'STATE.md')), false);
 
-    const badRes = await handleJsonRpcRequest({
-      id: 6,
-      method: 'tools/call',
-      params: { name: 'list_workspace_dir', arguments: { dirPath: join(base, 'missing-dir') } },
-    });
-    assert.equal(badRes.isError, true);
+    const linkOut = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [join(REPO_ROOT, 'scripts/install.mjs'), '--link', '--no-service', '--target', linkTarget, '--json'],
+        { encoding: 'utf8' }
+      )
+    );
+    assert.equal(linkOut.ok, true);
+    assert.equal(linkOut.action, 'link');
+    assert.equal(lstatSync(linkTarget).isSymbolicLink(), true);
+    assert.equal(linkOut.install.pointsToRepo, true);
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
