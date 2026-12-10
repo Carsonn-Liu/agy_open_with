@@ -50,6 +50,7 @@ const RUNTIME_ENTRIES = [
   'README.md',
   'README.zh-CN.md',
   'assets',
+  'scripts',
   'sidecars',
   'src',
 ];

@@ -21,7 +21,8 @@ import {
   validateTargetPath,
 } from '../src/core/open_with.mjs';
 import { isAntigravityPageTarget, parseDevToolsPortFile } from '../src/bridge/bridge_daemon.mjs';
-import { isPluginActive, truncateLogIfOversized } from '../src/bridge/runtime.mjs';
+import { isPluginActive, truncateLogIfOversized, shouldShowCdpNotice, markCdpNoticeShown, nextUnreachableDelay, isChuanbanInstalled, CDP_NOTICE_INTERVAL_MS } from '../src/bridge/runtime.mjs';
+import { addCdpFlagToExec, removeCdpFlagFromExec, buildMacLauncherScript, buildWindowsShortcutScript, CDP_FLAG } from '../scripts/enable_cdp.mjs';
 import { LocalWebSocket } from '../src/bridge/ws_client.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -477,5 +478,59 @@ test('LocalWebSocket handles handshake, short & >65KB messages, fragments, and p
     assert.equal(gotPong, true);
   } finally {
     server.close();
+  }
+});
+
+test('enable_cdp: .desktop Exec rewriting is idempotent and reversible', () => {
+  assert.equal(addCdpFlagToExec('/opt/antigravity/antigravity %U'), `/opt/antigravity/antigravity ${CDP_FLAG} %U`);
+  assert.equal(addCdpFlagToExec('"/opt/Anti Gravity/antigravity" --foo'), `"/opt/Anti Gravity/antigravity" ${CDP_FLAG} --foo`);
+  const once = addCdpFlagToExec('antigravity %F');
+  assert.equal(addCdpFlagToExec(once), once, 'adding twice must not duplicate the flag');
+  assert.equal(removeCdpFlagFromExec(once), 'antigravity %F');
+});
+
+test('enable_cdp: macOS launcher script embeds paths as safe literals and asks before restarting', () => {
+  const script = buildMacLauncherScript({ appPath: '/Applications/Anti"gravity.app', bundleId: 'com.google.antigravity' });
+  assert.match(script, /set appPath to "\/Applications\/Anti\\"gravity\.app"/);
+  assert.match(script, /display dialog/);
+  assert.match(script, /--remote-debugging-port=0/);
+  assert.match(script, /quoted form of appPath/);
+});
+
+test('enable_cdp: Windows shortcut script only touches Antigravity.exe and avoids the $args automatic variable', () => {
+  for (const mode of ['add', 'remove']) {
+    const ps = buildWindowsShortcutScript(mode);
+    assert.equal(ps.includes(String.raw`'(?i)\\Antigravity\.exe$'`), true);
+    assert.equal(/\$args\b/.test(ps), false);
+  }
+  assert.match(buildWindowsShortcutScript('add'), /--remote-debugging-port=0/);
+});
+
+test('remote-debugging notice: at most once per day, opt-out, and backoff caps at 60s', () => {
+  const base = mkdtempSync(join(tmpdir(), 'agy-ow-notice-'));
+  const noticePath = join(base, 'cdp_notice.json');
+  try {
+    assert.equal(shouldShowCdpNotice({ noticePath, env: {} }), true);
+    markCdpNoticeShown({ now: 1_000, noticePath });
+    assert.equal(shouldShowCdpNotice({ now: 1_000 + 60_000, noticePath, env: {} }), false);
+    assert.equal(shouldShowCdpNotice({ now: 1_000 + CDP_NOTICE_INTERVAL_MS, noticePath, env: {} }), true);
+    assert.equal(shouldShowCdpNotice({ noticePath: join(base, 'missing.json'), env: { AGY_OW_NO_NOTIFY: '1' } }), false);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+  const seq = [0];
+  for (let i = 0; i < 8; i++) seq.push(nextUnreachableDelay(seq[seq.length - 1]));
+  assert.deepEqual(seq.slice(1), [3500, 7000, 14000, 28000, 56000, 60000, 60000, 60000]);
+});
+
+test('isChuanbanInstalled detects the theme patch daemon', () => {
+  const home = mkdtempSync(join(tmpdir(), 'agy-ow-home-'));
+  try {
+    assert.equal(isChuanbanInstalled(home), false);
+    mkdirSync(join(home, '.gemini', 'antigravity', 'theme-patch', 'core'), { recursive: true });
+    writeFileSync(join(home, '.gemini', 'antigravity', 'theme-patch', 'core', 'daemon.mjs'), '');
+    assert.equal(isChuanbanInstalled(home), true);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });

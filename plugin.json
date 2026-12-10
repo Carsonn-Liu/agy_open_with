@@ -2,7 +2,7 @@
   "name": "agy-open-with",
   "displayName": "Open With",
   "description": "Open any file from chat or the side pane in the desktop app you choose. Adds OS-registered apps (real icons, default badge, system picker) to the right-click menu and the side-pane ⋮ menu. Works out of the box and is compatible with the Chuanban context menu.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "logo": "assets/logo.svg",
   "author": { "name": "Carsonn-Liu", "url": "https://github.com/Carsonn-Liu" },
   "homepage": "https://github.com/Carsonn-Liu/agy_open_with",

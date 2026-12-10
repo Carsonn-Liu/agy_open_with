@@ -76,6 +76,18 @@ Antigravity 自带的 **Open In** 菜单里只有代码编辑器。**agy-open-wi
   ```
 
   > 如果你装了船板主题补丁，这一步已经替你做好了。
+
+  没装船板？运行下面这条命令**一次**就行（它不会常驻后台，也不会自己重启 Antigravity）：
+
+  ```bash
+  node ~/.gemini/config/plugins/agy-open-with/scripts/enable_cdp.mjs
+  ```
+
+  - **macOS**：生成 `~/Applications/Antigravity (Open With).app`，以后用它（或放进程序坞）代替 Antigravity.app 启动。如果 Antigravity 已经在不带远程调试的状态下运行，它会先弹窗问你，确认后才退出并重新打开。
+  - **Windows**：给桌面和开始菜单里的 Antigravity 快捷方式加上这个参数。
+  - **Linux**：写一个用户级的 `antigravity.desktop` 覆盖文件。
+
+  加 `--remove` 可以撤销。如果远程调试没开，插件会弹一条桌面通知提醒（每天最多一次，设置 `AGY_OW_NO_NOTIFY=1` 可关闭），并把轮询逐步放慢到每分钟一次。
 - *（可选）*仅在跑单元测试或脱离插件手动运行桥接时才需要本机 **Node.js ≥ 18**；作为插件安装时直接使用 Antigravity 自带的 Node 运行时。
 
 **安装**
@@ -136,6 +148,7 @@ agy-open-with 用的是**运行时 CDP 注入**，超出了普通插件的能力
 | **启动策略** | 只能启动系统为这个文件报告的应用，或你在系统对话框里亲手选的应用。可执行文件和脚本（`.app`、`.command`、`.sh`、`.exe`、`.bat`、`.ps1`、`.desktop` 等）一律拒绝。 |
 | **写入的文件** | 图标缓存放在 `$TMPDIR/agy-open-with-icons`，锁文件放在 `~/.gemini/cache/agy-open-with/`（仅独立 CLI 模式会只读检查 `~/.gemini/config/config.json`）。 |
 | **网络** | 不联网，没有遥测，也不调用任何远程服务。 |
+| **远程调试辅助脚本** | `scripts/enable_cdp.mjs` 只在你手动运行时才执行，只改一处启动器或快捷方式（`--remove` 可撤销），不经你同意绝不重启 Antigravity。 |
 
 > [!WARNING]
 > Antigravity 带着 `--remote-debugging-port` 运行时，**本机任何进程**都能通过 CDP 控制它。这是 Chromium 调试端口本身的特性，跟本项目无关。只有在你信任本机运行的软件时才建议打开。
@@ -149,6 +162,7 @@ npm run dev:sync         # 把插件目录软链到本仓库，并重启后台�
 npm run install:local    # 把插件干净复制到 ~/.gemini/config/plugins，并重启后台进程
 npm run status           # 查看插件安装和后台进程状态（JSON）
 npm run diagnose         # 查看 CDP 连接目标、注入版本、接口状态（JSON）
+npm run enable-cdp       # 一次性：生成带远程调试的启动器/快捷方式
 npm run uninstall:local  # 停止后台进程并删除已安装的插件
 npm test                 # 跑单元测试（node --test，零依赖）
 ```
@@ -159,7 +173,7 @@ npm test                 # 跑单元测试（node --test，零依赖）
 <summary><b>菜单里没有出现系统应用</b></summary>
 
 1. 确认 **Open With** 已在 **Customizations → Plugins** 里启用。
-2. 运行 `npm run diagnose`。如果 `ports` 是空的，说明 Antigravity 启动时没带 `--remote-debugging-port`。
+2. 运行 `npm run diagnose`。如果 `ports` 是空的，说明 Antigravity 启动时没带 `--remote-debugging-port`，运行一次 `scripts/enable_cdp.mjs` 即可（见快速开始）。
 3. 确认输出里有 `"daemon": { "managedBy": "sidecar", ... }`，以及 `"matched": true` 且 `enhancerVersion` 不是 `null`。
 
 </details>
@@ -196,6 +210,7 @@ agy-open-with/
 │       └── menu_enhancer.css     # 跟随主题的菜单与提示样式
 ├── .github/workflows/test.yml    # 三平台 CI（macOS / Linux / Windows × Node 18/20/22）
 ├── scripts/install.mjs           # 开发用安装 / --link 同步 / 卸载命令
+├── scripts/enable_cdp.mjs        # 一次性开启远程调试的启动器/快捷方式工具
 ├── tests/open_with.test.mjs      # 零依赖测试
 └── assets/logo.svg
 ```

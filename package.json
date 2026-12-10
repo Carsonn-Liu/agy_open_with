@@ -1,6 +1,6 @@
 {
   "name": "agy-open-with",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Antigravity plugin: open any file from chat or the side pane in OS-registered desktop apps (right-click menu + side-pane ⋮ menu). Zero dependencies; compatible with the Chuanban context menu.",
   "type": "module",
   "license": "MIT",
@@ -25,6 +25,7 @@
     "dev:sync": "node scripts/install.mjs --link",
     "uninstall:local": "node scripts/install.mjs --uninstall",
     "status": "node scripts/install.mjs --status --json",
-    "diagnose": "node src/bridge/bridge_daemon.mjs --diagnose"
+    "diagnose": "node src/bridge/bridge_daemon.mjs --diagnose",
+    "enable-cdp": "node scripts/enable_cdp.mjs"
   }
 }

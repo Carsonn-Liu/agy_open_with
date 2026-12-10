@@ -76,6 +76,18 @@ There's no extra sidebar, no MCP tools taking up model context, no `.asar` patch
   ```
 
   > The Chuanban theme patch turns this on already.
+
+  Not using Chuanban? Run this **once** (it never runs in the background and never restarts Antigravity on its own):
+
+  ```bash
+  node ~/.gemini/config/plugins/agy-open-with/scripts/enable_cdp.mjs
+  ```
+
+  - **macOS** creates `~/Applications/Antigravity (Open With).app`. Open it (or put it in the Dock) instead of Antigravity.app. If Antigravity is already running without remote debugging, it asks before quitting and reopening it.
+  - **Windows** adds the flag to your Antigravity shortcuts on the Desktop and in the Start Menu.
+  - **Linux** writes a user-level `antigravity.desktop` override.
+
+  Undo with `--remove`. If remote debugging is off, the plugin shows one desktop notification (at most once a day; set `AGY_OW_NO_NOTIFY=1` to silence it) and backs off its polling to once a minute.
 - *(Optional)* **Node.js ≥ 18** is only needed if you run unit tests or start the bridge standalone outside Antigravity. As a plugin, it runs on Antigravity's own built-in Node runtime.
 
 **Install**
@@ -136,6 +148,7 @@ agy-open-with uses **runtime CDP injection**. That goes beyond what plugins norm
 | **Launch policy** | Only apps the OS reported for that file (or that you picked in the system dialog) can be launched. Executables and scripts (`.app`, `.command`, `.sh`, `.exe`, `.bat`, `.ps1`, `.desktop`, …) are refused. |
 | **Files written** | Icon cache in `$TMPDIR/agy-open-with-icons`, plus a lock file in `~/.gemini/cache/agy-open-with/` (standalone CLI mode also checks `~/.gemini/config/config.json` read-only). |
 | **Network** | None. No telemetry and no remote calls. |
+| **Remote-debugging helper** | `scripts/enable_cdp.mjs` only runs when you start it. It writes one launcher / shortcut change, which `--remove` undoes, and never restarts Antigravity without asking. |
 
 > [!WARNING]
 > While Antigravity runs with `--remote-debugging-port`, **any local process** can control it over CDP. That comes from Chromium's debugging port, not from this project. Only turn it on if you trust the software running on your machine.
@@ -149,6 +162,7 @@ npm run dev:sync         # Symlink the plugin folder -> this repo and restart th
 npm run install:local    # Clean-copy the plugin into ~/.gemini/config/plugins and restart the bridge
 npm run status           # Plugin install & bridge status (JSON)
 npm run diagnose         # CDP targets, enhancer version, binding state (JSON)
+npm run enable-cdp       # One-time: launcher/shortcut that starts Antigravity with remote debugging
 npm run uninstall:local  # Stop the bridge and remove the installed plugin
 npm test                 # Unit tests (node --test, zero deps)
 ```
@@ -159,7 +173,7 @@ npm test                 # Unit tests (node --test, zero deps)
 <summary><b>The menus don't show any system apps</b></summary>
 
 1. Check that **Open With** is enabled in **Customizations → Plugins**.
-2. Run `npm run diagnose`. If `ports` is empty, Antigravity wasn't started with `--remote-debugging-port`.
+2. Run `npm run diagnose`. If `ports` is empty, Antigravity wasn't started with `--remote-debugging-port` — run `scripts/enable_cdp.mjs` once (see Quick Start).
 3. Look for `"daemon": { "managedBy": "sidecar", ... }` and a target with `"matched": true` whose `enhancerVersion` isn't `null`.
 
 </details>
@@ -196,6 +210,7 @@ agy-open-with/
 │       └── menu_enhancer.css     # Theme-aware menu & toast styles
 ├── .github/workflows/test.yml    # Cross-platform CI (macOS / Linux / Windows × Node 18/20/22)
 ├── scripts/install.mjs           # Dev install / --link sync / uninstall CLI
+├── scripts/enable_cdp.mjs        # One-time remote-debugging launcher / shortcut helper
 ├── tests/open_with.test.mjs      # Zero-dependency test suite
 └── assets/logo.svg
 ```

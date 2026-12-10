@@ -19,11 +19,16 @@ import {
   revealInFileManager,
 } from '../core/open_with.mjs';
 import {
+  isChuanbanInstalled,
   isPluginActive,
   isProcessAlive,
   liveDaemonLock,
+  markCdpNoticeShown,
+  nextUnreachableDelay,
+  notifyUser,
   releaseLock,
   removeLegacyLaunchAgent,
+  shouldShowCdpNotice,
   sleepMs,
   writeLock,
 } from './runtime.mjs';
@@ -38,6 +43,8 @@ const POLL_IDLE_MS = 3500;
 const POLL_ATTACHED_MS = 15000;
 // Standalone mode only: exit quickly if Antigravity has no DevTools port at startup.
 const STARTUP_GRACE_MS = Math.max(3_000, Number(process.env.AGY_OW_STARTUP_GRACE_MS) || 15_000);
+// Sidecar mode: how long the DevTools endpoint must stay unreachable before we tell the user once.
+const CDP_NOTICE_GRACE_MS = Math.max(5_000, Number(process.env.AGY_OW_CDP_NOTICE_GRACE_MS) || 20_000);
 const VERSION = JSON.parse(readFileSync(join(DEFAULT_PLUGIN_ROOT, 'package.json'), 'utf8')).version;
 const WS_OPEN = 1;
 
@@ -391,6 +398,7 @@ export function startBridge({ managedBySidecar = false, pluginRoot = DEFAULT_PLU
   };
 
   const scanTargets = async () => {
+    let reachable = false;
     const endpoints = findDevToolsEndpoints();
     for (const ep of endpoints) {
       try {
@@ -403,6 +411,7 @@ export function startBridge({ managedBySidecar = false, pluginRoot = DEFAULT_PLU
           signal: AbortSignal.timeout(1500),
         });
         if (!res.ok) continue;
+        reachable = true;
         if (browserWsUrl) attachBrowserSocket(browserWsUrl);
         const targets = await res.json();
         for (const t of targets) {
@@ -412,11 +421,32 @@ export function startBridge({ managedBySidecar = false, pluginRoot = DEFAULT_PLU
         }
       } catch {}
     }
+    return reachable;
   };
 
   console.log(
     `[agy-open-with] Native menu bridge v${VERSION} started (${managedBySidecar ? 'sidecar' : 'standalone'}, pid ${process.pid})`
   );
+
+  let unreachableDelay = 0;
+  let unreachableSince = null;
+  let noticeChecked = false;
+
+  const maybeNotifyCdpOff = () => {
+    if (!managedBySidecar || noticeChecked) return;
+    if (unreachableSince === null || Date.now() - unreachableSince < CDP_NOTICE_GRACE_MS) return;
+    noticeChecked = true;
+    // Chuanban relaunches Antigravity with the flag by itself; don't nag its users.
+    if (isChuanbanInstalled() || !shouldShowCdpNotice()) return;
+    const zh = /^zh/i.test(Intl.DateTimeFormat().resolvedOptions().locale || process.env.LANG || '');
+    const cmd = `node "${join(resolvedPluginRoot, 'scripts', 'enable_cdp.mjs')}"`;
+    const title = zh ? 'Open With 未生效' : 'Open With is inactive';
+    const body = zh
+      ? `Antigravity 未开启远程调试。运行 ${cmd} 一次即可启用。`
+      : `Antigravity is running without remote debugging. Run ${cmd} once to enable it.`;
+    if (notifyUser(title, body)) markCdpNoticeShown();
+    console.log(`[agy-open-with] ${body}`);
+  };
 
   const loop = async () => {
     if (stopped) return;
@@ -435,7 +465,7 @@ export function startBridge({ managedBySidecar = false, pluginRoot = DEFAULT_PLU
       }
     }
 
-    await scanTargets();
+    const reachable = await scanTargets();
     if (stopped) return;
 
     if (!managedBySidecar) {
@@ -449,10 +479,31 @@ export function startBridge({ managedBySidecar = false, pluginRoot = DEFAULT_PLU
       }
     }
 
-    const delay = attachedTargets.size > 0 ? POLL_ATTACHED_MS : POLL_IDLE_MS;
+    let delay;
+    if (reachable) {
+      unreachableDelay = 0;
+      unreachableSince = null;
+      delay = attachedTargets.size > 0 ? POLL_ATTACHED_MS : POLL_IDLE_MS;
+    } else {
+      // Remote debugging is off (or Antigravity is still starting): back off instead of spinning.
+      if (unreachableSince === null) unreachableSince = Date.now();
+      maybeNotifyCdpOff();
+      unreachableDelay = nextUnreachableDelay(unreachableDelay);
+      delay = unreachableDelay;
+    }
     timer = setTimeout(loop, delay);
   };
   loop();
+
+  // Orphan guard that does not depend on the (possibly backed-off) scan interval.
+  if (managedBySidecar && originalPpid > 1) {
+    setInterval(() => {
+      if (stopped) return;
+      if (!isProcessAlive(originalPpid) || (process.platform !== 'win32' && process.ppid !== originalPpid)) {
+        cleanupAndExit('Parent language_server exited');
+      }
+    }, 5_000);
+  }
 
   // In sidecar mode, SIGTERM means Antigravity is quitting or the plugin was disabled/uninstalled:
   // clean up injected page hooks before exiting so disabling takes effect immediately.
