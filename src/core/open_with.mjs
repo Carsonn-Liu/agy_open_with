@@ -207,7 +207,7 @@ async function discoverMacApps(filePath, { includeIcons = false } = {}) {
     '    const p = ObjC.unwrap(urls.objectAtIndex(i).path);',
     '    const seg = p.split("/").pop() || p;',
     '    const entry = { name: seg.replace(/\\.app$/i, ""), path: p, isDefault: p === defPath };',
-    '    if (cacheDir && p.endsWith(".app") && !/\\/Library\\/Caches\\/|\\/node_modules\\/|Helper(?:\\s*\\([^)]+\\))?\\.app$|\\/\\.Trash\\//i.test(p)) {',
+    '    if (cacheDir && p.endsWith(".app") && !/\\/Library\\/Caches\\/|\\/node_modules\\/|Google Chrome for Testing\\.app$|Helper(?:\\s*\\([^)]+\\))?\\.app$|\\/\\.Trash\\//i.test(p)) {',
     '      try {',
     '        const attrs = fm.attributesOfItemAtPathError(p, null);',
     '        const mod = attrs ? Math.floor(attrs.objectForKey($.NSFileModificationDate).timeIntervalSince1970) : 0;',

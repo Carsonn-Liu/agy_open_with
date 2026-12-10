@@ -9,10 +9,10 @@ PDFs in Preview, PSDs in Photoshop, DOCX in Word, right from the chat or the sid
 
 [![Mentioned in Awesome Antigravity Plugins](https://img.shields.io/badge/Awesome-Antigravity%20Plugins-6366f1?logo=google&logoColor=white)](https://github.com/biTQ-m/awesome-antigravity-plugins)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2563eb.svg)](LICENSE)
-[![Node.js >= 22](https://img.shields.io/badge/node-%3E%3D22-339933?logo=node.js&logoColor=white)](package.json)
+[![Node.js >= 18](https://img.shields.io/badge/node-%3E%3D18-339933?logo=node.js&logoColor=white)](package.json)
 [![Zero dependencies](https://img.shields.io/badge/dependencies-0-16a34a.svg)](package.json)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-6366f1.svg)](#platform-support)
-[![Tests](https://img.shields.io/badge/tests-node%20--test-0ea5e9.svg)](tests/open_with.test.mjs)
+[![Tests](https://github.com/Carsonn-Liu/agy_open_with/actions/workflows/test.yml/badge.svg)](https://github.com/Carsonn-Liu/agy_open_with/actions/workflows/test.yml)
 
 **English** · [简体中文](README.zh-CN.md)
 
@@ -59,15 +59,15 @@ There's no extra sidebar, no MCP tools taking up model context, no `.asar` patch
 - 🔍 **Live app discovery**: asks the OS which apps handle each file type, so there is no hard-coded app list. On macOS that's `NSWorkspace.URLsForApplicationsToOpenURL`.
 - 🖼️ **Native look**: real 32×32 app icons (cached on disk), the default app listed first, and styles that follow Antigravity's light and dark themes.
 - 🧭 **Works with or without Chuanban**: if the [Chuanban](https://github.com/Anarcadia/chuanban-antigravity-theme-patch) context menu is installed, a **System Apps** section is added to its `Open In >` submenu. If not, right-clicking a file link opens a matching Open With menu (Shift+right-click still shows Antigravity's own menu). The side-pane `⋮` menu works either way.
-- ⚡ **Light on resources**: no `subtree` MutationObserver on the app root, the daemon sits near 0% CPU, and it exits by itself 30 minutes after Antigravity closes.
-- 🛡️ **Hardened launching**: `execFile` only (no shell), a server-side app allowlist, symlink-aware path checks, and a refusal to launch executables or scripts.
-- 📦 **Zero dependencies**: only Node.js built-ins, no `npm install`.
+- ⚡ **Light on resources**: no `subtree` MutationObserver on the app root, the daemon sits near 0% CPU, removes its page hooks right away if you disable/uninstall the plugin, and exits 2 minutes after Antigravity closes.
+- 🛡️ **Hardened launching**: `execFile` only (no shell), a server-side app allowlist, symlink-aware path checks, and a refusal to launch executables or scripts (with a brief toast on errors).
+- 📦 **Zero dependencies**: only Node.js built-ins (works on Node 18+), no `npm install`.
 
 ## Quick Start
 
 **Requirements**
 
-- **Node.js ≥ 22** available as `node` on your `PATH` (the bridge needs Node's built-in global `WebSocket`)
+- **Node.js ≥ 18** available as `node` on your `PATH` (uses built-in `WebSocket` on Node 22+ and a zero-dependency RFC 6455 client on Node 18–21)
 - Antigravity started with **remote debugging** turned on, so that it writes a `DevToolsActivePort` file:
 
   ```bash
@@ -97,7 +97,7 @@ The next conversation picks up the new version (the hook restarts the bridge whe
 
 **Uninstall**
 
-Remove the plugin from **Customizations → Plugins**, or delete `~/.gemini/config/plugins/agy-open-with`. The bridge exits by itself; to stop it right away, run `npm run uninstall:local` from a clone of the repo.
+Remove or disable the plugin in **Customizations → Plugins**, or delete `~/.gemini/config/plugins/agy-open-with`. Within a few seconds the bridge cleans up its page hooks and exits; to stop it right away from a clone of the repo, run `npm run uninstall:local`.
 
 > Upgrading from v0.1.x? The old LaunchAgent and `~/.local/share/agy-open-with` are removed automatically the first time the plugin starts.
 
@@ -133,7 +133,7 @@ agy-open-with uses **runtime CDP injection**. That goes beyond what plugins norm
 | **CDP connection** | Reads `DevToolsActivePort` and attaches only to Antigravity's main windows (loopback URL whose title ends in "Antigravity", or `vscode-file://`). |
 | **Processes started** | The bridge daemon itself, plus `osascript` / `open` (macOS), `powershell.exe` / `rundll32.exe` (Windows), `xdg-mime` / `gtk-launch` / `xdg-open` (Linux). Always `execFile` with an argument array, never a shell string. |
 | **Launch policy** | Only apps the OS reported for that file (or that you picked in the system dialog) can be launched. Executables and scripts (`.app`, `.command`, `.sh`, `.exe`, `.bat`, `.ps1`, `.desktop`, …) are refused. |
-| **Files written** | Icon cache in `$TMPDIR/agy-open-with-icons`, plus a lock file and logs in `~/.gemini/cache/agy-open-with/`. |
+| **Files read/written** | Reads `~/.gemini/config/config.json` (read-only) solely to detect when the plugin is disabled; writes icon cache in `$TMPDIR/agy-open-with-icons`, plus a lock file and size-capped logs (512 KB) in `~/.gemini/cache/agy-open-with/`. |
 | **Network** | None. No telemetry and no remote calls. |
 
 > [!WARNING]
@@ -167,7 +167,7 @@ npm test                 # Unit tests (node --test, zero deps)
 <details>
 <summary><b>I use nvm / fnm / volta</b></summary>
 
-The hook runs plain `node`, using the `PATH` that Antigravity sees. Apps launched from the Dock may not see Node installed by a version manager. If the bridge never starts, either install Node ≥ 22 system-wide (for example `brew install node`), or launch Antigravity from a terminal where `node -v` prints 22 or later.
+The hook runs plain `node`, using the `PATH` that Antigravity sees. Apps launched from the Dock may not see Node installed by a version manager. If the bridge never starts, either install Node ≥ 18 system-wide (for example `brew install node`), or launch Antigravity from a terminal where `node -v` prints 18 or later.
 
 </details>
 
@@ -196,9 +196,11 @@ agy-open-with/
 │   └── bridge/
 │       ├── ensure_daemon.mjs     # Hook entry: start or upgrade exactly one bridge
 │       ├── bridge_daemon.mjs     # CDP bridge (no listening port) + --diagnose
-│       ├── runtime.mjs           # Lock file, state dir, legacy LaunchAgent cleanup
+│       ├── ws_client.mjs         # Zero-dependency RFC 6455 WebSocket fallback (Node 18–21)
+│       ├── runtime.mjs           # Lock file, disable/uninstall check, log cap, migration
 │       ├── menu_enhancer.js      # Right-click menu, Chuanban "Open In >", side-pane ⋮ menu
-│       └── menu_enhancer.css     # Theme-aware menu styles
+│       └── menu_enhancer.css     # Theme-aware menu & toast styles
+├── .github/workflows/test.yml    # Cross-platform CI (macOS / Linux / Windows × Node 18/20/22)
 ├── scripts/install.mjs           # Dev install / --link sync / uninstall CLI
 ├── tests/open_with.test.mjs      # Zero-dependency test suite
 └── assets/logo.svg

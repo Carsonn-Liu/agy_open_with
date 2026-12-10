@@ -187,3 +187,19 @@
   opacity: 0.55;
   cursor: default;
 }
+
+.ag-ow-toast {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2147483645;
+  max-width: 360px;
+  padding: 9px 13px;
+  border-radius: 9px;
+  background: var(--popover, var(--card, #1f2328));
+  color: var(--popover-foreground, var(--foreground, #f5f5f5));
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.28));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  font: 12.5px/1.45 -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+  cursor: pointer;
+}

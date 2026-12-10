@@ -9,10 +9,10 @@ PDF 用「预览」，PSD 用 Photoshop，DOCX 用 Word，在对话或右侧栏�
 
 [![Mentioned in Awesome Antigravity Plugins](https://img.shields.io/badge/Awesome-Antigravity%20Plugins-6366f1?logo=google&logoColor=white)](https://github.com/biTQ-m/awesome-antigravity-plugins)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2563eb.svg)](LICENSE)
-[![Node.js >= 22](https://img.shields.io/badge/node-%3E%3D22-339933?logo=node.js&logoColor=white)](package.json)
+[![Node.js >= 18](https://img.shields.io/badge/node-%3E%3D18-339933?logo=node.js&logoColor=white)](package.json)
 [![Zero dependencies](https://img.shields.io/badge/dependencies-0-16a34a.svg)](package.json)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-6366f1.svg)](#平台支持)
-[![Tests](https://img.shields.io/badge/tests-node%20--test-0ea5e9.svg)](tests/open_with.test.mjs)
+[![Tests](https://github.com/Carsonn-Liu/agy_open_with/actions/workflows/test.yml/badge.svg)](https://github.com/Carsonn-Liu/agy_open_with/actions/workflows/test.yml)
 
 [English](README.md) · **简体中文**
 
@@ -59,15 +59,15 @@ Antigravity 自带的 **Open In** 菜单里只有代码编辑器。**agy-open-wi
 - 🔍 **实时查询系统**：按文件类型向系统查询能打开它的应用，没有写死的应用列表。macOS 上调用的是 `NSWorkspace.URLsForApplicationsToOpenURL`。
 - 🖼️ **原生观感**：显示真实的 32×32 应用图标（缓存在磁盘），默认应用排在第一位，样式跟随 Antigravity 的明暗主题。
 - 🧭 **装不装船板都能用**：装了[船板](https://github.com/Anarcadia/chuanban-antigravity-theme-patch)右键菜单时，会在它的 `Open In >` 子菜单里加一个 **系统打开方式** 分组。没装时，右键文件链接会弹出一个风格一致的打开方式菜单（按住 Shift 再右键，仍然是 Antigravity 自带的菜单）。右侧栏 `⋮` 菜单两种情况都能用。
-- ⚡ **资源占用低**：不在页面根节点上挂 `subtree` 级的 MutationObserver，后台进程 CPU 接近 0%，Antigravity 关闭 30 分钟后会自己退出。
-- 🛡️ **启动加固**：只用 `execFile`（不经过 shell），应用白名单在服务端校验，路径检查会解析符号链接，并且拒绝启动可执行文件和脚本。
-- 📦 **零依赖**：只用 Node.js 内置模块，不用 `npm install`。
+- ⚡ **资源占用低**：不在页面根节点上挂 `subtree` 级的 MutationObserver，后台进程 CPU 接近 0%；禁用或卸载插件后自动撤掉页面注入并退出；Antigravity 关闭 2 分钟后自己退出。
+- 🛡️ **启动加固**：只用 `execFile`（不经过 shell），应用白名单在服务端校验，路径检查会解析符号链接，拒绝启动可执行文件和脚本，出错时右下角给出轻提示。
+- 📦 **零依赖**：只用 Node.js 内置模块（兼容 Node 18+），不用 `npm install`。
 
 ## 快速开始
 
 **前置条件**
 
-- **Node.js ≥ 22**，并且能在 `PATH` 里直接用 `node` 调到（后台进程要用 Node 内置的全局 `WebSocket`）
+- **Node.js ≥ 18**，并且能在 `PATH` 里直接用 `node` 调到（Node 22+ 用内置 `WebSocket`，Node 18–21 自动回退到零依赖 RFC 6455 客户端）
 - 启动 Antigravity 时要打开**远程调试**，这样它才会生成 `DevToolsActivePort` 文件：
 
   ```bash
@@ -97,7 +97,7 @@ git -C ~/.gemini/config/plugins/agy-open-with pull
 
 **卸载**
 
-在 **Customizations → Plugins** 里移除插件，或者直接删除 `~/.gemini/config/plugins/agy-open-with`。后台进程会自己退出；想马上停掉的话，在仓库目录里运行 `npm run uninstall:local`。
+在 **Customizations → Plugins** 里禁用或移除插件，或者直接删除 `~/.gemini/config/plugins/agy-open-with`。几秒钟内后台进程会自动清理页面注入并退出；想在仓库目录里马上停掉并卸载，运行 `npm run uninstall:local`。
 
 > 从 v0.1.x 升级？插件第一次启动时，会自动删掉旧的 LaunchAgent 和 `~/.local/share/agy-open-with`。
 
@@ -133,7 +133,7 @@ agy-open-with 用的是**运行时 CDP 注入**，超出了普通插件的能力
 | **CDP 连接** | 读取 `DevToolsActivePort`，只连接 Antigravity 主窗口（本地回环地址且标题以 "Antigravity" 结尾，或者 `vscode-file://`）。 |
 | **会启动的进程** | 后台进程本身；macOS 上还有 `osascript` / `open`，Windows 上是 `powershell.exe` / `rundll32.exe`，Linux 上是 `xdg-mime` / `gtk-launch` / `xdg-open`。一律用 `execFile` 加参数数组调用，不拼 shell 字符串。 |
 | **启动策略** | 只能启动系统为这个文件报告的应用，或你在系统对话框里亲手选的应用。可执行文件和脚本（`.app`、`.command`、`.sh`、`.exe`、`.bat`、`.ps1`、`.desktop` 等）一律拒绝。 |
-| **写入的文件** | 图标缓存放在 `$TMPDIR/agy-open-with-icons`，锁文件和日志放在 `~/.gemini/cache/agy-open-with/`。 |
+| **读写的文件** | 只读检查 `~/.gemini/config/config.json`（仅用于判断插件是否被禁用）；图标缓存放在 `$TMPDIR/agy-open-with-icons`，锁文件和限制大小（512 KB）的日志放在 `~/.gemini/cache/agy-open-with/`。 |
 | **网络** | 不联网，没有遥测，也不调用任何远程服务。 |
 
 > [!WARNING]
@@ -167,7 +167,7 @@ npm test                 # 跑单元测试（node --test，零依赖）
 <details>
 <summary><b>我用的是 nvm / fnm / volta</b></summary>
 
-钩子直接运行 `node`，用的是 Antigravity 进程看到的 `PATH`。从程序坞启动的应用，可能找不到版本管理器装的 Node。如果后台进程一直起不来，可以全局装一个 Node ≥ 22（比如 `brew install node`），或者在 `node -v` 显示 22 以上的终端里启动 Antigravity。
+钩子直接运行 `node`，用的是 Antigravity 进程看到的 `PATH`。从程序坞启动的应用，可能找不到版本管理器装的 Node。如果后台进程一直起不来，可以全局装一个 Node ≥ 18（比如 `brew install node`），或者在 `node -v` 显示 18 以上的终端里启动 Antigravity。
 
 </details>
 
@@ -196,9 +196,11 @@ agy-open-with/
 │   └── bridge/
 │       ├── ensure_daemon.mjs     # 钩子入口：启动或升级唯一的后台进程
 │       ├── bridge_daemon.mjs     # CDP 桥接（不监听端口）+ --diagnose
-│       ├── runtime.mjs           # 锁文件、状态目录、清理旧版 LaunchAgent
+│       ├── ws_client.mjs         # 零依赖 RFC 6455 WebSocket 回退实现（Node 18–21）
+│       ├── runtime.mjs           # 锁文件、禁用/卸载检测、日志限额、旧版迁移
 │       ├── menu_enhancer.js      # 右键菜单、船板 "Open In >"、右侧栏 ⋮ 菜单
-│       └── menu_enhancer.css     # 跟随主题的菜单样式
+│       └── menu_enhancer.css     # 跟随主题的菜单与提示样式
+├── .github/workflows/test.yml    # 三平台 CI（macOS / Linux / Windows × Node 18/20/22）
 ├── scripts/install.mjs           # 开发用安装 / --link 同步 / 卸载命令
 ├── tests/open_with.test.mjs      # 零依赖测试
 └── assets/logo.svg

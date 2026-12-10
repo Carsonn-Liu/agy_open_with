@@ -142,6 +142,8 @@ function stopDaemon() {
 
 function startDaemon(installDir) {
   execFileSync(process.execPath, [join(installDir, 'src', 'bridge', 'ensure_daemon.mjs')], {
+    cwd: installDir,
+    env: { ...process.env, PLUGIN_ROOT: installDir },
     stdio: ['ignore', 'ignore', 'ignore'],
     timeout: 10_000,
   });

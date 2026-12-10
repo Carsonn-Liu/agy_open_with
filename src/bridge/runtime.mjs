@@ -1,22 +1,53 @@
 /**
  * Shared runtime helpers for the bridge daemon and the SessionStart hook:
- * state directory, single-instance lock, and legacy LaunchAgent migration.
+ * state directory, single-instance lock, plugin active-state checks, log cap,
+ * and legacy LaunchAgent migration.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 export const STATE_DIR = process.env.AGY_OW_STATE_DIR || join(homedir(), '.gemini', 'cache', 'agy-open-with');
 export const LOCK_PATH = join(STATE_DIR, 'daemon.json');
 export const LOG_PATH = join(STATE_DIR, 'bridge.log');
 export const ERR_LOG_PATH = join(STATE_DIR, 'bridge.err.log');
+export const MAX_LOG_BYTES = 512 * 1024;
 
 export const LEGACY_LAUNCH_AGENT_LABEL = 'com.agy-open-with.native-menu-bridge';
 export const LEGACY_PLIST_PATH = join(homedir(), 'Library', 'LaunchAgents', `${LEGACY_LAUNCH_AGENT_LABEL}.plist`);
 
 export function ensureStateDir() {
   mkdirSync(STATE_DIR, { recursive: true });
+}
+
+export function truncateLogIfOversized(filePath, maxBytes = MAX_LOG_BYTES) {
+  try {
+    if (existsSync(filePath) && statSync(filePath).size > maxBytes) {
+      truncateSync(filePath, 0);
+    }
+  } catch {}
+}
+
+/**
+ * Check whether the installed plugin still exists and has not been disabled in
+ * Antigravity's config.json (read-only). Fails open if config.json is absent or unreadable.
+ */
+export function isPluginActive(pluginRoot, { configPath } = {}) {
+  if (!pluginRoot || !existsSync(join(pluginRoot, 'plugin.json'))) {
+    return { active: false, reason: 'uninstalled' };
+  }
+  const cfgPath = configPath || process.env.AGY_OW_CONFIG_PATH || join(homedir(), '.gemini', 'config', 'config.json');
+  try {
+    if (existsSync(cfgPath)) {
+      const cfg = JSON.parse(readFileSync(cfgPath, 'utf8'));
+      const entry = cfg?.plugins?.[basename(pluginRoot)];
+      if (entry && (entry.enabled === false || entry.disabled === true)) {
+        return { active: false, reason: 'disabled' };
+      }
+    }
+  } catch {}
+  return { active: true };
 }
 
 export function isProcessAlive(pid) {

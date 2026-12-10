@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = 9;
+  const VERSION = 10;
   if (window.__agOpenWithEnhancer?.version === VERSION) return;
   if (window.__agOpenWithEnhancer?.cleanup) {
     try {
@@ -152,7 +152,42 @@
         : (zh ? '在文件管理器中显示' : 'Show in Explorer'),
       copyPath: zh ? '复制路径' : 'Copy Path',
       open: zh ? '打开' : 'Open',
+      refusedExec: zh
+        ? '出于安全策略，已拒绝启动可执行文件或脚本'
+        : 'Refused to launch an executable or script file',
     };
+  }
+
+  let toastTimer = null;
+  function showToast(message) {
+    if (!message) return;
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    let el = document.getElementById('ag-ow-toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'ag-ow-toast';
+      el.className = 'ag-ow-toast';
+      el.setAttribute('role', 'status');
+      el.addEventListener('click', () => el.remove());
+      document.body.appendChild(el);
+    }
+    el.textContent = String(message);
+    toastTimer = setTimeout(() => {
+      toastTimer = null;
+      document.getElementById('ag-ow-toast')?.remove();
+    }, 3500);
+  }
+
+  function runBridgeAction(action, params, scopeEl) {
+    callBridge(action, params).catch((err) => {
+      const msg = err?.message || String(err);
+      if (/Enhancer unloaded/i.test(msg)) return;
+      const t = str(scopeEl);
+      showToast(/Refusing to launch/i.test(msg) ? t.refusedExec : msg);
+    });
   }
 
   // Chuanban's theme patch replaces Antigravity's right-click menu with its own DOM menu.
@@ -448,7 +483,7 @@
           fallbackIcon: '▪',
           badge: appInfo.isDefault ? t.defaultBadge : '',
           onSelect: () => {
-            callBridge('open', { path: filePath, mode: 'app', appTarget: appInfo.id }).catch(() => {});
+            runBridgeAction('open', { path: filePath, mode: 'app', appTarget: appInfo.id }, mainMenu);
           },
         })
       );
@@ -460,7 +495,7 @@
           label: t.openDefault,
           fallbackIcon: '↗',
           onSelect: () => {
-            callBridge('open', { path: filePath, mode: 'default' }).catch(() => {});
+            runBridgeAction('open', { path: filePath, mode: 'default' }, mainMenu);
           },
         })
       );
@@ -472,7 +507,7 @@
           label: t.chooseOther,
           fallbackIcon: '＋',
           onSelect: () => {
-            callBridge('open', { path: filePath, mode: 'picker' }).catch(() => {});
+            runBridgeAction('open', { path: filePath, mode: 'picker' }, mainMenu);
           },
         })
       );
@@ -694,7 +729,7 @@
             label: t.openDefault,
             fallbackIcon: '↗',
             onSelect: () => {
-              callBridge('open', { path: filePath, mode: 'default' }).catch(() => {});
+              runBridgeAction('open', { path: filePath, mode: 'default' }, menuBox);
             },
           })
         );
@@ -707,7 +742,7 @@
               fallbackIcon: '▪',
               badge: appInfo.isDefault ? t.defaultBadge : '',
               onSelect: () => {
-                callBridge('open', { path: filePath, mode: 'app', appTarget: appInfo.id }).catch(() => {});
+                runBridgeAction('open', { path: filePath, mode: 'app', appTarget: appInfo.id }, menuBox);
               },
             })
           );
@@ -731,7 +766,7 @@
             label: t.chooseOther,
             fallbackIcon: '＋',
             onSelect: () => {
-              callBridge('open', { path: filePath, mode: 'picker' }).catch(() => {});
+              runBridgeAction('open', { path: filePath, mode: 'picker' }, menuBox);
             },
           })
         );
@@ -798,7 +833,7 @@
     menu.style.left = `${Math.round(x)}px`;
     menu.style.top = `${Math.round(y)}px`;
 
-    const addItem = ({ label, iconUrl, svg = '', fallback = '▪', badge = '', disabled = false, onClick }) => {
+    const addItem = ({ label, iconUrl, svg = '', fallback = '▪', badge = '', disabled = false, keepOpen = false, onClick }) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'ag-ow-standalone-item';
@@ -837,7 +872,7 @@
       }
       if (onClick && !disabled) {
         btn.addEventListener('click', () => {
-          menu.remove();
+          if (!keepOpen) menu.remove();
           onClick();
         });
       }
@@ -873,50 +908,62 @@
     const data = await fetchAppsFor(filePath);
     if (!menu.isConnected) return;
 
-    menu.innerHTML = '';
-    addCommonTop();
-    menu.appendChild(section);
     const apps = Array.isArray(data.apps) ? data.apps : [];
-    if (!data.isDirectory) {
-      if (apps.length === 0 && !data.error) {
-        addItem({
-          label: t.openDefault,
-          fallback: '↗',
-          onClick: () => callBridge('open', { path: filePath, mode: 'default' }).catch(() => {}),
-        });
-      } else {
-        for (const appInfo of apps) {
+    const MAX_INITIAL = 6;
+    const renderMenu = (showAll) => {
+      menu.innerHTML = '';
+      addCommonTop();
+      menu.appendChild(section);
+      if (!data.isDirectory) {
+        const visibleApps = showAll ? apps : apps.slice(0, MAX_INITIAL);
+        if (visibleApps.length === 0 && !data.error) {
           addItem({
-            label: appInfo.name,
-            iconUrl: appInfo.iconDataUrl || '',
-            badge: appInfo.isDefault ? t.defaultBadge : '',
-            onClick: () =>
-              callBridge('open', { path: filePath, mode: 'app', appTarget: appInfo.id }).catch(() => {}),
+            label: t.openDefault,
+            fallback: '↗',
+            onClick: () => runBridgeAction('open', { path: filePath, mode: 'default' }, null),
+          });
+        } else {
+          for (const appInfo of visibleApps) {
+            addItem({
+              label: appInfo.name,
+              iconUrl: appInfo.iconDataUrl || '',
+              badge: appInfo.isDefault ? t.defaultBadge : '',
+              onClick: () => runBridgeAction('open', { path: filePath, mode: 'app', appTarget: appInfo.id }, null),
+            });
+          }
+        }
+        if (!showAll && apps.length > MAX_INITIAL) {
+          addItem({
+            label: t.moreApps(apps.length - MAX_INITIAL),
+            fallback: '⋯',
+            keepOpen: true,
+            onClick: () => renderMenu(true),
           });
         }
+        if (data.supportsSystemPicker) {
+          addItem({
+            label: t.chooseOther,
+            fallback: '＋',
+            onClick: () => runBridgeAction('open', { path: filePath, mode: 'picker' }, null),
+          });
+        }
+        const sep = document.createElement('div');
+        sep.className = 'ag-ow-sep';
+        menu.appendChild(sep);
       }
-      if (data.supportsSystemPicker) {
-        addItem({
-          label: t.chooseOther,
-          fallback: '＋',
-          onClick: () => callBridge('open', { path: filePath, mode: 'picker' }).catch(() => {}),
-        });
-      }
-      const sep = document.createElement('div');
-      sep.className = 'ag-ow-sep';
-      menu.appendChild(sep);
-    }
-    addItem({
-      label: t.reveal,
-      svg: LINE_ICONS.folder,
-      onClick: () => callBridge('reveal', { path: filePath }).catch(() => {}),
-    });
-    addItem({
-      label: t.copyPath,
-      svg: LINE_ICONS.copy,
-      onClick: () => navigator.clipboard?.writeText(filePath).catch(() => {}),
-    });
-    clampCardToViewport(menu);
+      addItem({
+        label: t.reveal,
+        svg: LINE_ICONS.folder,
+        onClick: () => runBridgeAction('reveal', { path: filePath }, null),
+      });
+      addItem({
+        label: t.copyPath,
+        svg: LINE_ICONS.copy,
+        onClick: () => navigator.clipboard?.writeText(filePath).catch(() => {}),
+      });
+      clampCardToViewport(menu);
+    };
+    renderMenu(false);
   }
 
   function onFallbackContextMenu(e) {
@@ -1049,25 +1096,33 @@
   window.addEventListener('click', onGlobalClick, true);
   window.addEventListener('keydown', onGlobalKeyDown, true);
 
-  window.__agOpenWithEnhancer = {
+  const enhancerApi = {
     version: VERSION,
     debugState,
     cleanup() {
       observer.disconnect();
       for (const t of moreScanTimers) clearTimeout(t);
       moreScanTimers = [];
+      if (toastTimer) {
+        clearTimeout(toastTimer);
+        toastTimer = null;
+      }
       window.removeEventListener('contextmenu', onTakeoverContextMenu, true);
       window.removeEventListener('contextmenu', onFallbackContextMenu, false);
       window.removeEventListener('pointerdown', onGlobalPointerDown, true);
       window.removeEventListener('click', onGlobalClick, true);
       window.removeEventListener('keydown', onGlobalKeyDown, true);
-      const standalone = document.getElementById('ag-ow-standalone-menu');
-      if (standalone) standalone.remove();
+      document.getElementById('ag-ow-standalone-menu')?.remove();
+      document.getElementById('ag-ow-toast')?.remove();
       for (const { timer, reject } of pendingRpc.values()) {
         clearTimeout(timer);
         reject(new Error('Enhancer unloaded'));
       }
       pendingRpc.clear();
+      if (window.__agOpenWithEnhancer === enhancerApi) {
+        delete window.__agOpenWithEnhancer;
+      }
     },
   };
+  window.__agOpenWithEnhancer = enhancerApi;
 })();

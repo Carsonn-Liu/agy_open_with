@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,12 +21,19 @@ import {
   validateTargetPath,
 } from '../src/core/open_with.mjs';
 import { isAntigravityPageTarget } from '../src/bridge/bridge_daemon.mjs';
+import { isPluginActive, truncateLogIfOversized } from '../src/bridge/runtime.mjs';
+import { LocalWebSocket } from '../src/bridge/ws_client.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 test('normalizePath handles file:// URIs and plain paths', () => {
-  const p = normalizePath('file:///tmp/hello%20world.pdf');
-  assert.equal(p, '/tmp/hello world.pdf');
+  if (process.platform === 'win32') {
+    const p = normalizePath('file:///C:/tmp/hello%20world.pdf');
+    assert.equal(p, 'C:\\tmp\\hello world.pdf');
+  } else {
+    const p = normalizePath('file:///tmp/hello%20world.pdf');
+    assert.equal(p, '/tmp/hello world.pdf');
+  }
   assert.throws(() => normalizePath('   '), /non-empty string/);
 });
 
@@ -40,7 +49,13 @@ test('validateTargetPath enforces workspace root boundary and blocks symlink esc
   writeFileSync(insideFile, '%PDF-1.4\n');
   writeFileSync(outsideFile, '%PDF-1.4\n');
   const escapeLink = join(ws, 'escape.pdf');
-  symlinkSync(outsideFile, escapeLink);
+  let symlinkCreated = false;
+  try {
+    symlinkSync(outsideFile, escapeLink);
+    symlinkCreated = true;
+  } catch (err) {
+    if (process.platform !== 'win32' || err?.code !== 'EPERM') throw err;
+  }
 
   try {
     const ok = validateTargetPath(insideFile, { allowedRoots: [ws] });
@@ -51,10 +66,12 @@ test('validateTargetPath enforces workspace root boundary and blocks symlink esc
       () => validateTargetPath(outsideFile, { allowedRoots: [ws] }),
       /outside allowed workspace roots/
     );
-    assert.throws(
-      () => validateTargetPath(escapeLink, { allowedRoots: [ws] }),
-      /outside allowed workspace roots/
-    );
+    if (symlinkCreated) {
+      assert.throws(
+        () => validateTargetPath(escapeLink, { allowedRoots: [ws] }),
+        /outside allowed workspace roots/
+      );
+    }
     assert.throws(
       () => validateTargetPath(ws, { allowedRoots: [ws], allowDirectory: false }),
       /Expected a file/
@@ -303,20 +320,171 @@ test('plugin.json and hooks.json are a valid Antigravity plugin bundle', () => {
 
 test('ensure_daemon hook prints {} and never injects context', () => {
   const stateDir = mkdtempSync(join(tmpdir(), 'agy-ow-state-'));
-  // Point the lock at a live foreign pid with matching script/version so the hook takes the no-op path.
+  // Point the lock at this live test-runner pid with matching script/version so the hook takes the no-op path.
   const pkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'));
   writeFileSync(
     join(stateDir, 'daemon.json'),
-    JSON.stringify({ pid: process.pid === 1 ? 2 : 1, script: join(REPO_ROOT, 'src/bridge/bridge_daemon.mjs'), version: pkg.version })
+    JSON.stringify({
+      pid: process.pid,
+      script: join(REPO_ROOT, 'src/bridge/bridge_daemon.mjs'),
+      pluginRoot: REPO_ROOT,
+      version: pkg.version,
+    })
   );
   try {
     const out = execFileSync(process.execPath, [join(REPO_ROOT, 'src/bridge/ensure_daemon.mjs')], {
       encoding: 'utf8',
-      env: { ...process.env, AGY_OW_STATE_DIR: stateDir, HOME: stateDir },
+      env: { ...process.env, AGY_OW_STATE_DIR: stateDir, AGY_OW_CONFIG_PATH: join(stateDir, 'missing.json'), PLUGIN_ROOT: REPO_ROOT },
       cwd: REPO_ROOT,
     });
     assert.equal(out, '{}');
   } finally {
     rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('isPluginActive detects uninstall and disabled state in config.json', () => {
+  const base = mkdtempSync(join(tmpdir(), 'agy-ow-active-'));
+  const pluginDir = join(base, 'agy-open-with');
+  const cfgPath = join(base, 'config.json');
+  mkdirSync(pluginDir, { recursive: true });
+  try {
+    assert.deepEqual(isPluginActive(pluginDir, { configPath: cfgPath }), { active: false, reason: 'uninstalled' });
+
+    writeFileSync(join(pluginDir, 'plugin.json'), '{"name":"agy-open-with"}');
+    assert.deepEqual(isPluginActive(pluginDir, { configPath: cfgPath }), { active: true });
+
+    writeFileSync(cfgPath, JSON.stringify({ plugins: { 'agy-open-with': { enabled: false } } }));
+    assert.deepEqual(isPluginActive(pluginDir, { configPath: cfgPath }), { active: false, reason: 'disabled' });
+
+    writeFileSync(cfgPath, JSON.stringify({ plugins: { 'agy-open-with': { enabled: true } } }));
+    assert.deepEqual(isPluginActive(pluginDir, { configPath: cfgPath }), { active: true });
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('truncateLogIfOversized resets files exceeding the limit', () => {
+  const base = mkdtempSync(join(tmpdir(), 'agy-ow-log-'));
+  const logFile = join(base, 'bridge.log');
+  try {
+    writeFileSync(logFile, 'x'.repeat(200));
+    truncateLogIfOversized(logFile, 500);
+    assert.equal(statSync(logFile).size, 200);
+
+    truncateLogIfOversized(logFile, 100);
+    assert.equal(statSync(logFile).size, 0);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('LocalWebSocket handles handshake, short & >65KB messages, fragments, and ping/pong', async () => {
+  const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+  const makeServerFrame = (opcode, payload, fin = true) => {
+    const len = payload.length;
+    let hdr;
+    if (len < 126) {
+      hdr = Buffer.from([(fin ? 0x80 : 0) | opcode, len]);
+    } else if (len < 65536) {
+      hdr = Buffer.alloc(4);
+      hdr[0] = (fin ? 0x80 : 0) | opcode;
+      hdr[1] = 126;
+      hdr.writeUInt16BE(len, 2);
+    } else {
+      hdr = Buffer.alloc(10);
+      hdr[0] = (fin ? 0x80 : 0) | opcode;
+      hdr[1] = 127;
+      hdr.writeBigUInt64BE(BigInt(len), 2);
+    }
+    return Buffer.concat([hdr, payload]);
+  };
+
+  let gotPong = false;
+  const server = http.createServer();
+  server.on('upgrade', (req, socket) => {
+    const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}${WS_GUID}`).digest('base64');
+    socket.write(
+      `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`
+    );
+    let buf = Buffer.alloc(0);
+    socket.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      while (buf.length >= 2) {
+        const opcode = buf[0] & 0x0f;
+        let len = buf[1] & 0x7f;
+        let off = 2;
+        if (len === 126) {
+          if (buf.length < 4) break;
+          len = buf.readUInt16BE(2);
+          off = 4;
+        } else if (len === 127) {
+          if (buf.length < 10) break;
+          len = Number(buf.readBigUInt64BE(2));
+          off = 10;
+        }
+        if (buf.length < off + 4 + len) break;
+        const mask = buf.subarray(off, off + 4);
+        const payload = Buffer.from(buf.subarray(off + 4, off + 4 + len));
+        for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
+        buf = buf.subarray(off + 4 + len);
+        if (opcode === 0xA) {
+          gotPong = payload.toString('utf8') === 'hb';
+        } else if (opcode === 0x1) {
+          const text = payload.toString('utf8');
+          if (text === 'frag') {
+            socket.write(makeServerFrame(0x1, Buffer.from('part-1+'), false));
+            socket.write(makeServerFrame(0x9, Buffer.from('hb'), true)); // interleaved PING
+            socket.write(makeServerFrame(0x0, Buffer.from('part-2'), true));
+          } else {
+            socket.write(makeServerFrame(0x1, payload, true));
+          }
+        } else if (opcode === 0x8) {
+          socket.end(makeServerFrame(0x8, Buffer.alloc(0), true));
+        }
+      }
+    });
+  });
+
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  try {
+    const ws = new LocalWebSocket(`ws://127.0.0.1:${port}/devtools/page/test`);
+    const recv = [];
+    let waiter = null;
+    const nextMsg = () =>
+      recv.length > 0 ? Promise.resolve(recv.shift()) : new Promise((r) => { waiter = r; });
+
+    ws.addEventListener('message', (ev) => {
+      if (waiter) {
+        const w = waiter;
+        waiter = null;
+        w(ev.data);
+      } else {
+        recv.push(ev.data);
+      }
+    });
+
+    await new Promise((res, rej) => {
+      ws.addEventListener('open', res);
+      ws.addEventListener('error', (e) => rej(new Error(e.message)));
+    });
+
+    ws.send('hello');
+    assert.equal(await nextMsg(), 'hello');
+
+    const big = 'A'.repeat(70_000);
+    ws.send(big);
+    assert.equal(await nextMsg(), big);
+
+    ws.send('frag');
+    assert.equal(await nextMsg(), 'part-1+part-2');
+
+    const closed = new Promise((r) => ws.addEventListener('close', r));
+    ws.close();
+    await closed;
+    assert.equal(gotPong, true);
+  } finally {
+    server.close();
   }
 });
