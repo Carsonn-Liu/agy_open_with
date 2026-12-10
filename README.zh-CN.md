@@ -7,6 +7,7 @@
 <p><b>让 Google Antigravity 里的任意文件，一键用你真正想用的桌面应用打开。</b><br/>
 PDF 用「预览」，PSD 用 Photoshop，DOCX 用 Word，在对话或右侧栏里直接打开。</p>
 
+[![Mentioned in Awesome Antigravity Plugins](https://img.shields.io/badge/Awesome-Antigravity%20Plugins-6366f1?logo=google&logoColor=white)](https://github.com/biTQ-m/awesome-antigravity-plugins)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2563eb.svg)](LICENSE)
 [![Node.js >= 22](https://img.shields.io/badge/node-%3E%3D22-339933?logo=node.js&logoColor=white)](package.json)
 [![Zero dependencies](https://img.shields.io/badge/dependencies-0-16a34a.svg)](package.json)
