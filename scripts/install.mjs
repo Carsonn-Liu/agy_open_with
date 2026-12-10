@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
  * Zero-dependency install / dev-sync CLI for the agy-open-with Antigravity plugin.
+ * Antigravity automatically starts and stops the plugin's headless sidecar (`sidecars/bridge`).
  *
  * Usage:
  *   node scripts/install.mjs [options]
@@ -8,13 +9,12 @@
  * Options:
  *   --copy             Clean-copy the plugin into ~/.gemini/config/plugins/agy-open-with (default)
  *   --link             Symlink the plugin directory -> this repo (live development)
- *   --no-start         Do not start the bridge daemon right away (it starts on the next conversation)
- *   --status           Show install and daemon status
- *   --uninstall        Stop the daemon and remove the installed plugin
+ *   --no-start         Skip waiting for Antigravity to start the sidecar
+ *   --status           Show install and bridge status
+ *   --uninstall        Remove the installed plugin and stop any leftover daemon
  *   --target <path>    Override the plugin directory
  *   --json             Output JSON summary
  */
-import { execFileSync } from 'node:child_process';
 import {
   cpSync,
   existsSync,
@@ -45,22 +45,22 @@ const LEGACY_RUNTIME_DIR = join(homedir(), '.local', 'share', 'agy-open-with');
 
 const RUNTIME_ENTRIES = [
   'plugin.json',
-  'hooks.json',
   'package.json',
   'LICENSE',
   'README.md',
   'README.zh-CN.md',
   'assets',
+  'sidecars',
   'src',
 ];
 
 function parseArgs(argv) {
-  const opts = { mode: 'copy', start: true, status: false, uninstall: false, json: false, target: DEFAULT_TARGET };
+  const opts = { mode: 'copy', wait: true, status: false, uninstall: false, json: false, target: DEFAULT_TARGET };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--link') opts.mode = 'link';
     else if (a === '--copy') opts.mode = 'copy';
-    else if (a === '--no-start') opts.start = false;
+    else if (a === '--no-start' || a === '--no-wait') opts.wait = false;
     else if (a === '--status') opts.status = true;
     else if (a === '--uninstall') opts.uninstall = true;
     else if (a === '--json') opts.json = true;
@@ -121,7 +121,12 @@ function inspectTarget(targetDir) {
       pointsToRepo: resolve(dirname(targetDir), linkTarget) === REPO_ROOT,
     };
   }
-  return { installed: true, mode: 'copy', hasManifest: existsSync(join(targetDir, 'plugin.json')) };
+  return {
+    installed: true,
+    mode: 'copy',
+    hasManifest: existsSync(join(targetDir, 'plugin.json')),
+    hasSidecar: existsSync(join(targetDir, 'sidecars', 'bridge', 'sidecar.json')),
+  };
 }
 
 function daemonStatus() {
@@ -140,17 +145,12 @@ function stopDaemon() {
   return true;
 }
 
-function startDaemon(installDir) {
-  execFileSync(process.execPath, [join(installDir, 'src', 'bridge', 'ensure_daemon.mjs')], {
-    cwd: installDir,
-    env: { ...process.env, PLUGIN_ROOT: installDir },
-    stdio: ['ignore', 'ignore', 'ignore'],
-    timeout: 10_000,
-  });
-  for (let i = 0; i < 20; i++) {
+function waitForSidecar(timeoutMs = 4000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
     const st = daemonStatus();
-    if (st.running) return st;
-    sleepMs(100);
+    if (st.running && st.managedBy === 'sidecar') return st;
+    sleepMs(150);
   }
   return daemonStatus();
 }
@@ -212,6 +212,9 @@ function main() {
     return;
   }
 
+  const isRealInstall = opts.target === DEFAULT_TARGET;
+  if (isRealInstall) stopDaemon();
+
   if (opts.mode === 'link') {
     linkRepo(opts.target);
     result.action = 'link';
@@ -220,19 +223,18 @@ function main() {
     result.action = 'copy';
   }
   result.install = inspectTarget(opts.target);
-  // Only touch the legacy LaunchAgent / runtime dir for the real default install (never in tests).
-  if (opts.target === DEFAULT_TARGET) result.legacy = cleanupLegacy();
-  if (opts.start) {
-    // Restart so the daemon picks up the freshly installed enhancer files.
-    stopDaemon();
-    result.daemon = startDaemon(opts.target);
+  if (isRealInstall) {
+    result.legacy = cleanupLegacy();
+    if (opts.wait) result.daemon = waitForSidecar();
   }
 
   const modeLabel = result.action === 'link' ? `symlink -> ${REPO_ROOT}` : `clean copy (${result.copied.length} entries)`;
-  print(
-    `[agy-open-with] Installed plugin (${modeLabel}) at ${opts.target}` +
-      (result.daemon?.running ? `\n[agy-open-with] Bridge daemon running (pid ${result.daemon.pid})` : '')
-  );
+  const statusLine = result.daemon?.running
+    ? `\n[agy-open-with] Bridge active (${result.daemon.managedBy || 'sidecar'}, pid ${result.daemon.pid})`
+    : isRealInstall && opts.wait
+      ? '\n[agy-open-with] Installed; Antigravity will start the bridge sidecar automatically when running.'
+      : '';
+  print(`[agy-open-with] Installed plugin (${modeLabel}) at ${opts.target}${statusLine}`);
 }
 
 try {

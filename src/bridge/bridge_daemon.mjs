@@ -3,8 +3,11 @@
  * Zero-dependency, zero-open-port CDP bridge daemon for agy-open-with.
  * Connects over Antigravity's local DevToolsActivePort via Runtime.addBinding('__agOpenWithRpc')
  * to enhance:
- *   1. Chat & file-link right-click "Open In >" menu with OS-registered external apps
+ *   1. Chat & file-link right-click menu with OS-registered external apps
  *   2. Side-pane file viewer three-dot (⋮) menu with "Open With" external apps
+ *
+ * Normally launched as an Antigravity headless sidecar (`sidecars/bridge/sidecar.json`),
+ * so its lifecycle follows Antigravity directly. Can also be run standalone via Node >= 18.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -15,23 +18,38 @@ import {
   openFileExternally,
   revealInFileManager,
 } from '../core/open_with.mjs';
-import { isPluginActive, liveDaemonLock, releaseLock, writeLock } from './runtime.mjs';
+import {
+  isPluginActive,
+  isProcessAlive,
+  liveDaemonLock,
+  releaseLock,
+  removeLegacyLaunchAgent,
+  sleepMs,
+  writeLock,
+} from './runtime.mjs';
 import { createWebSocket } from './ws_client.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const PLUGIN_ROOT = resolve(process.env.AGY_OW_PLUGIN_ROOT || resolve(HERE, '..', '..'));
+const DEFAULT_PLUGIN_ROOT = resolve(HERE, '..', '..');
 const ENHANCER_JS = readFileSync(join(HERE, 'menu_enhancer.js'), 'utf8');
 const ENHANCER_CSS = readFileSync(join(HERE, 'menu_enhancer.css'), 'utf8');
 const STYLE_ID = 'ag-open-with-enhancer-style';
 const POLL_IDLE_MS = 3500;
 const POLL_ATTACHED_MS = 15000;
-// Exit shortly after Antigravity closes (long enough to survive a restart/reload);
-// the next SessionStart hook starts us again automatically.
-const IDLE_EXIT_MS = Math.max(5_000, Number(process.env.AGY_OW_IDLE_EXIT_MS) || 2 * 60_000);
-const VERSION = JSON.parse(readFileSync(join(HERE, '..', '..', 'package.json'), 'utf8')).version;
+// Standalone mode only: exit quickly if Antigravity has no DevTools port at startup.
+const STARTUP_GRACE_MS = Math.max(3_000, Number(process.env.AGY_OW_STARTUP_GRACE_MS) || 15_000);
+const VERSION = JSON.parse(readFileSync(join(DEFAULT_PLUGIN_ROOT, 'package.json'), 'utf8')).version;
 const WS_OPEN = 1;
 
-export function findDevToolsPorts() {
+export function parseDevToolsPortFile(raw) {
+  const lines = String(raw || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (!lines[0] || !/^\d+$/.test(lines[0])) return null;
+  const port = lines[0];
+  const browserPath = lines[1]?.startsWith('/') ? lines[1] : null;
+  return { port, browserWsUrl: browserPath ? `ws://127.0.0.1:${port}${browserPath}` : null };
+}
+
+export function findDevToolsEndpoints() {
   const candidates = [
     process.env.AG_CDP_PORT ? { directPort: process.env.AG_CDP_PORT } : null,
     join(homedir(), 'Library/Application Support/Antigravity/DevToolsActivePort'),
@@ -41,23 +59,26 @@ export function findDevToolsPorts() {
     join(homedir(), '.config/Antigravity/DevToolsActivePort'),
   ].filter(Boolean);
 
-  const ports = new Set();
+  const byPort = new Map();
   for (const c of candidates) {
     if (typeof c === 'object' && c.directPort) {
-      ports.add(String(c.directPort).trim());
+      const port = String(c.directPort).trim();
+      if (/^\d+$/.test(port) && !byPort.has(port)) byPort.set(port, { port, browserWsUrl: null });
       continue;
     }
     if (existsSync(c)) {
       try {
-        const line = readFileSync(c, 'utf8').split(/\r?\n/)[0].trim();
-        if (/^\d+$/.test(line)) ports.add(line);
+        const parsed = parseDevToolsPortFile(readFileSync(c, 'utf8'));
+        if (parsed && !byPort.has(parsed.port)) byPort.set(parsed.port, parsed);
       } catch {}
     }
   }
-  return Array.from(ports);
+  return Array.from(byPort.values());
 }
 
-const attachedTargets = new Map(); // wsUrl -> { ws, sendCdp }
+export function findDevToolsPorts() {
+  return findDevToolsEndpoints().map((e) => e.port);
+}
 
 async function handleRpcPayload(sendCdp, rawPayload) {
   let req;
@@ -128,127 +149,12 @@ export function isAntigravityPageTarget(t) {
   return isLoopback && titledAntigravity;
 }
 
-function attachTarget(target) {
-  const wsUrl = target.webSocketDebuggerUrl;
-  if (!wsUrl || attachedTargets.has(wsUrl)) return;
-
-  const ws = createWebSocket(wsUrl);
-
-  let msgId = 0;
-  let frameTreeReqId = 0;
-  let mainFrameId = null;
-  let mainContextId = null;
-  const defaultContextByFrame = new Map(); // frameId -> executionContextId
-  let reinjectTimer = null;
-
-  const sendCdp = (method, params = {}) => {
-    if (ws.readyState !== WS_OPEN) return 0;
-    const id = ++msgId;
-    ws.send(JSON.stringify({ id, method, params }));
-    return id;
-  };
-  attachedTargets.set(wsUrl, { ws, sendCdp });
-
-  const scheduleReinject = () => {
-    if (reinjectTimer) return;
-    reinjectTimer = setTimeout(() => {
-      reinjectTimer = null;
-      sendCdp('Runtime.addBinding', { name: '__agOpenWithRpc' });
-      injectEnhancer(sendCdp);
-    }, 250);
-  };
-
-  ws.addEventListener('open', () => {
-    console.log(`[agy-open-with] Attached to target: ${target.title || '(untitled)'} (${target.url})`);
-    frameTreeReqId = sendCdp('Page.getFrameTree');
-    sendCdp('Runtime.enable');
-    sendCdp('Runtime.addBinding', { name: '__agOpenWithRpc' });
-    injectEnhancer(sendCdp);
-  });
-
-  ws.addEventListener('message', (ev) => {
-    let msg;
-    try {
-      msg = JSON.parse(String(ev.data));
-    } catch {
-      return;
-    }
-    if (msg.id && msg.id === frameTreeReqId) {
-      mainFrameId = msg.result?.frameTree?.frame?.id || null;
-      if (mainFrameId && defaultContextByFrame.has(mainFrameId)) {
-        mainContextId = defaultContextByFrame.get(mainFrameId);
-      }
-      return;
-    }
-    if (msg.result?.exceptionDetails) {
-      const ex = msg.result.exceptionDetails;
-      console.error('[agy-open-with] CDP eval exception:', ex.text || ex.exception?.description || JSON.stringify(ex));
-    }
-    if (msg.method === 'Runtime.bindingCalled' && msg.params?.name === '__agOpenWithRpc') {
-      // Only honour calls from the main frame's default world (not iframes or isolated worlds).
-      if (mainContextId === null || msg.params.executionContextId !== mainContextId) return;
-      handleRpcPayload(sendCdp, msg.params.payload);
-    } else if (msg.method === 'Runtime.executionContextsCleared') {
-      defaultContextByFrame.clear();
-      mainContextId = null;
-    } else if (msg.method === 'Runtime.executionContextDestroyed') {
-      const deadId = msg.params?.executionContextId;
-      if (deadId === mainContextId) mainContextId = null;
-      for (const [fid, cid] of defaultContextByFrame) {
-        if (cid === deadId) defaultContextByFrame.delete(fid);
-      }
-    } else if (msg.method === 'Runtime.executionContextCreated') {
-      const ctx = msg.params?.context;
-      const aux = ctx?.auxData;
-      if (aux?.isDefault && aux.frameId) {
-        defaultContextByFrame.set(aux.frameId, ctx.id);
-        // Only re-inject when the MAIN page frame reloads/recreates its default context (ignore iframes!)
-        if (mainFrameId && aux.frameId === mainFrameId) {
-          mainContextId = ctx.id;
-          scheduleReinject();
-        }
-      }
-    }
-  });
-
-  const cleanup = (ev) => {
-    if (reinjectTimer) {
-      clearTimeout(reinjectTimer);
-      reinjectTimer = null;
-    }
-    if (ev?.type === 'error') {
-      console.error(`[agy-open-with] WebSocket error for ${target.url}:`, ev.message || 'error');
-    }
-    attachedTargets.delete(wsUrl);
-  };
-  ws.addEventListener('close', cleanup);
-  ws.addEventListener('error', cleanup);
-}
-
-async function scanTargets() {
-  const ports = findDevToolsPorts();
-  for (const port of ports) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/json/list`, {
-        signal: AbortSignal.timeout(1500),
-      });
-      if (!res.ok) continue;
-      const targets = await res.json();
-      for (const t of targets) {
-        if (isAntigravityPageTarget(t)) {
-          attachTarget(t);
-        }
-      }
-    } catch {}
-  }
-}
-
 async function evalOnce(wsUrl, expression) {
-  return new Promise((resolve) => {
+  return new Promise((resolvePromise) => {
     const ws = createWebSocket(wsUrl);
     const timer = setTimeout(() => {
       try { ws.close(); } catch {}
-      resolve({ error: 'timeout' });
+      resolvePromise({ error: 'timeout' });
     }, 3000);
     ws.addEventListener('open', () => {
       ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }));
@@ -259,11 +165,11 @@ async function evalOnce(wsUrl, expression) {
       if (msg.id !== 1) return;
       clearTimeout(timer);
       try { ws.close(); } catch {}
-      resolve(msg.result?.result?.value ?? { raw: msg });
+      resolvePromise(msg.result?.result?.value ?? { raw: msg });
     });
     ws.addEventListener('error', (ev) => {
       clearTimeout(timer);
-      resolve({ error: ev?.message || 'ws_error' });
+      resolvePromise({ error: ev?.message || 'ws_error' });
     });
   });
 }
@@ -305,73 +211,261 @@ async function diagnose() {
   console.log(JSON.stringify(report, null, 2));
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
-  if (process.argv.includes('--diagnose')) {
-    await diagnose();
-    process.exit(0);
-  }
+export function startBridge({ managedBySidecar = false, pluginRoot = DEFAULT_PLUGIN_ROOT } = {}) {
+  const resolvedPluginRoot = resolve(process.env.AGY_OW_PLUGIN_ROOT || pluginRoot);
+  const originalPpid = process.ppid;
+
+  removeLegacyLaunchAgent();
+
   const other = liveDaemonLock();
   if (other) {
-    console.log(`[agy-open-with] Another bridge daemon is already running (pid ${other.pid}); exiting.`);
-    process.exit(0);
+    if (managedBySidecar) {
+      // Sidecar takes precedence over any leftover detached v0.1–v0.3 daemon.
+      try {
+        process.kill(other.pid, 'SIGTERM');
+      } catch {}
+      for (let i = 0; i < 20 && isProcessAlive(other.pid); i++) sleepMs(100);
+    } else {
+      console.log(`[agy-open-with] Another bridge daemon is already running (pid ${other.pid}); exiting.`);
+      process.exit(0);
+    }
   }
-  writeLock({ script: fileURLToPath(import.meta.url), pluginRoot: PLUGIN_ROOT, version: VERSION });
+
+  writeLock({
+    script: fileURLToPath(import.meta.url),
+    pluginRoot: resolvedPluginRoot,
+    version: VERSION,
+    managedBy: managedBySidecar ? 'sidecar' : 'standalone',
+  });
   process.on('exit', releaseLock);
-  console.log(`[agy-open-with] Native menu bridge daemon v${VERSION} started (pid ${process.pid})`);
+
+  const attachedTargets = new Map(); // page wsUrl -> { ws, sendCdp }
+  const browserSockets = new Map(); // browser wsUrl -> WebSocket
+  let everConnectedBrowser = false;
   let timer = null;
   let stopped = false;
-  let lastSeenAt = Date.now();
+  const startedAt = Date.now();
 
   const cleanupAndExit = (reason, removeFromPages = false) => {
     if (stopped) return;
     stopped = true;
     if (timer) clearTimeout(timer);
     if (reason) console.log(`[agy-open-with] ${reason}; exiting.`);
+
+    const closeAll = () => {
+      for (const { ws } of attachedTargets.values()) {
+        try { ws.close(); } catch {}
+      }
+      for (const ws of browserSockets.values()) {
+        try { ws.close(); } catch {}
+      }
+      process.exit(0);
+    };
+
     if (removeFromPages && attachedTargets.size > 0) {
       const expr = `window.__agOpenWithEnhancer?.cleanup?.(); document.getElementById(${JSON.stringify(STYLE_ID)})?.remove();`;
       for (const { sendCdp } of attachedTargets.values()) {
-        try {
-          sendCdp('Runtime.evaluate', { expression: expr });
-        } catch {}
+        try { sendCdp('Runtime.evaluate', { expression: expr }); } catch {}
       }
-      setTimeout(() => {
-        for (const { ws } of attachedTargets.values()) {
-          try {
-            ws.close();
-          } catch {}
-        }
-        process.exit(0);
-      }, 150);
+      setTimeout(closeAll, 80);
       return;
     }
-    for (const { ws } of attachedTargets.values()) {
+    closeAll();
+  };
+
+  const attachBrowserSocket = (browserWsUrl) => {
+    if (!browserWsUrl || browserSockets.has(browserWsUrl)) return;
+    const ws = createWebSocket(browserWsUrl);
+    browserSockets.set(browserWsUrl, ws);
+
+    ws.addEventListener('open', () => {
+      everConnectedBrowser = true;
+    });
+    const onDisconnect = () => {
+      browserSockets.delete(browserWsUrl);
+      if (stopped) return;
+      // In standalone mode, exit immediately when the Antigravity browser process quits.
+      if (!managedBySidecar && everConnectedBrowser && browserSockets.size === 0) {
+        cleanupAndExit('Antigravity exited');
+      }
+    };
+    ws.addEventListener('close', onDisconnect);
+    ws.addEventListener('error', onDisconnect);
+  };
+
+  const attachTarget = (target) => {
+    const wsUrl = target.webSocketDebuggerUrl;
+    if (!wsUrl || attachedTargets.has(wsUrl)) return;
+
+    const ws = createWebSocket(wsUrl);
+
+    let msgId = 0;
+    let frameTreeReqId = 0;
+    let mainFrameId = null;
+    let mainContextId = null;
+    const defaultContextByFrame = new Map();
+    let reinjectTimer = null;
+
+    const sendCdp = (method, params = {}) => {
+      if (ws.readyState !== WS_OPEN) return 0;
+      const id = ++msgId;
+      ws.send(JSON.stringify({ id, method, params }));
+      return id;
+    };
+    attachedTargets.set(wsUrl, { ws, sendCdp });
+
+    const scheduleReinject = () => {
+      if (reinjectTimer) return;
+      reinjectTimer = setTimeout(() => {
+        reinjectTimer = null;
+        sendCdp('Runtime.addBinding', { name: '__agOpenWithRpc' });
+        injectEnhancer(sendCdp);
+      }, 250);
+    };
+
+    ws.addEventListener('open', () => {
+      console.log(`[agy-open-with] Attached to target: ${target.title || '(untitled)'} (${target.url})`);
+      frameTreeReqId = sendCdp('Page.getFrameTree');
+      sendCdp('Runtime.enable');
+      sendCdp('Runtime.addBinding', { name: '__agOpenWithRpc' });
+      injectEnhancer(sendCdp);
+    });
+
+    ws.addEventListener('message', (ev) => {
+      let msg;
       try {
-        ws.close();
+        msg = JSON.parse(String(ev.data));
+      } catch {
+        return;
+      }
+      if (msg.id && msg.id === frameTreeReqId) {
+        mainFrameId = msg.result?.frameTree?.frame?.id || null;
+        if (mainFrameId && defaultContextByFrame.has(mainFrameId)) {
+          mainContextId = defaultContextByFrame.get(mainFrameId);
+        }
+        return;
+      }
+      if (msg.result?.exceptionDetails) {
+        const ex = msg.result.exceptionDetails;
+        console.error('[agy-open-with] CDP eval exception:', ex.text || ex.exception?.description || JSON.stringify(ex));
+      }
+      if (msg.method === 'Runtime.bindingCalled' && msg.params?.name === '__agOpenWithRpc') {
+        // Only honour calls from the main frame's default world (not iframes or isolated worlds).
+        if (mainContextId === null || msg.params.executionContextId !== mainContextId) return;
+        handleRpcPayload(sendCdp, msg.params.payload);
+      } else if (msg.method === 'Runtime.executionContextsCleared') {
+        defaultContextByFrame.clear();
+        mainContextId = null;
+      } else if (msg.method === 'Runtime.executionContextDestroyed') {
+        const deadId = msg.params?.executionContextId;
+        if (deadId === mainContextId) mainContextId = null;
+        for (const [fid, cid] of defaultContextByFrame) {
+          if (cid === deadId) defaultContextByFrame.delete(fid);
+        }
+      } else if (msg.method === 'Runtime.executionContextCreated') {
+        const ctx = msg.params?.context;
+        const aux = ctx?.auxData;
+        if (aux?.isDefault && aux.frameId) {
+          defaultContextByFrame.set(aux.frameId, ctx.id);
+          // Only re-inject when the MAIN page frame reloads/recreates its default context (ignore iframes!)
+          if (mainFrameId && aux.frameId === mainFrameId) {
+            mainContextId = ctx.id;
+            scheduleReinject();
+          }
+        }
+      }
+    });
+
+    const cleanup = (ev) => {
+      if (reinjectTimer) {
+        clearTimeout(reinjectTimer);
+        reinjectTimer = null;
+      }
+      if (ev?.type === 'error' && !stopped) {
+        console.error(`[agy-open-with] WebSocket error for ${target.url}:`, ev.message || 'error');
+      }
+      attachedTargets.delete(wsUrl);
+    };
+    ws.addEventListener('close', cleanup);
+    ws.addEventListener('error', cleanup);
+  };
+
+  const scanTargets = async () => {
+    const endpoints = findDevToolsEndpoints();
+    for (const ep of endpoints) {
+      try {
+        let browserWsUrl = ep.browserWsUrl;
+        if (!browserWsUrl) {
+          const vRes = await fetch(`http://127.0.0.1:${ep.port}/json/version`, { signal: AbortSignal.timeout(1500) });
+          if (vRes.ok) browserWsUrl = (await vRes.json())?.webSocketDebuggerUrl || null;
+        }
+        const res = await fetch(`http://127.0.0.1:${ep.port}/json/list`, {
+          signal: AbortSignal.timeout(1500),
+        });
+        if (!res.ok) continue;
+        if (browserWsUrl) attachBrowserSocket(browserWsUrl);
+        const targets = await res.json();
+        for (const t of targets) {
+          if (isAntigravityPageTarget(t)) {
+            attachTarget(t);
+          }
+        }
       } catch {}
     }
-    process.exit(0);
   };
+
+  console.log(
+    `[agy-open-with] Native menu bridge v${VERSION} started (${managedBySidecar ? 'sidecar' : 'standalone'}, pid ${process.pid})`
+  );
 
   const loop = async () => {
     if (stopped) return;
-    const status = isPluginActive(PLUGIN_ROOT);
-    if (!status.active) {
-      cleanupAndExit(`Plugin ${status.reason}, removing page hooks`, true);
-      return;
+    // Orphan guard: if Antigravity's language_server died abruptly (SIGKILL/crash), exit immediately.
+    if (managedBySidecar && originalPpid > 1) {
+      if (!isProcessAlive(originalPpid) || (process.platform !== 'win32' && process.ppid !== originalPpid)) {
+        cleanupAndExit('Parent language_server exited');
+        return;
+      }
     }
+    if (!managedBySidecar) {
+      const status = isPluginActive(resolvedPluginRoot);
+      if (!status.active) {
+        cleanupAndExit(`Plugin ${status.reason}, removing page hooks`, true);
+        return;
+      }
+    }
+
     await scanTargets();
     if (stopped) return;
-    if (attachedTargets.size > 0) lastSeenAt = Date.now();
-    else if (Date.now() - lastSeenAt > IDLE_EXIT_MS) {
-      cleanupAndExit(`No Antigravity window for ${Math.round(IDLE_EXIT_MS / 1000)}s`);
-      return;
+
+    if (!managedBySidecar) {
+      if (!everConnectedBrowser && attachedTargets.size === 0 && Date.now() - startedAt > STARTUP_GRACE_MS) {
+        cleanupAndExit('No Antigravity DevTools target found');
+        return;
+      }
+      if (everConnectedBrowser && browserSockets.size === 0 && attachedTargets.size === 0) {
+        cleanupAndExit('Antigravity exited');
+        return;
+      }
     }
+
     const delay = attachedTargets.size > 0 ? POLL_ATTACHED_MS : POLL_IDLE_MS;
     timer = setTimeout(loop, delay);
   };
   loop();
-  const shutdown = () => cleanupAndExit('');
+
+  // In sidecar mode, SIGTERM means Antigravity is quitting or the plugin was disabled/uninstalled:
+  // clean up injected page hooks before exiting so disabling takes effect immediately.
+  const shutdown = () => cleanupAndExit('Stopping bridge', managedBySidecar);
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+}
+
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  if (process.argv.includes('--diagnose')) {
+    await diagnose();
+    process.exit(0);
+  }
+  startBridge({ managedBySidecar: false });
 }

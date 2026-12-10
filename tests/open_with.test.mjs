@@ -20,7 +20,7 @@ import {
   openFileExternally,
   validateTargetPath,
 } from '../src/core/open_with.mjs';
-import { isAntigravityPageTarget } from '../src/bridge/bridge_daemon.mjs';
+import { isAntigravityPageTarget, parseDevToolsPortFile } from '../src/bridge/bridge_daemon.mjs';
 import { isPluginActive, truncateLogIfOversized } from '../src/bridge/runtime.mjs';
 import { LocalWebSocket } from '../src/bridge/ws_client.mjs';
 
@@ -264,6 +264,8 @@ test('scripts/install.mjs supports clean --copy and --link modes to a custom tar
     assert.equal(existsSync(join(copyTarget, 'src/core/open_with.mjs')), true);
     assert.equal(existsSync(join(copyTarget, 'src/bridge/bridge_daemon.mjs')), true);
     assert.equal(existsSync(join(copyTarget, 'src/bridge/menu_enhancer.js')), true);
+    assert.equal(existsSync(join(copyTarget, 'sidecars/bridge/sidecar.json')), true);
+    assert.equal(existsSync(join(copyTarget, 'sidecars/bridge/main.mjs')), true);
     assert.equal(existsSync(join(copyTarget, 'STATE.md')), false);
 
     const linkOut = JSON.parse(
@@ -302,7 +304,7 @@ test('scripts/install.mjs refuses to wipe the repo or unrelated non-empty direct
   }
 });
 
-test('plugin.json and hooks.json are a valid Antigravity plugin bundle', () => {
+test('plugin.json and sidecars/bridge/sidecar.json are a valid headless sidecar plugin bundle', () => {
   const manifest = JSON.parse(readFileSync(join(REPO_ROOT, 'plugin.json'), 'utf8'));
   const pkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'));
   const allowed = new Set(['name', 'description', 'logo', 'suggestedPrompts', 'displayName', 'version', 'author', 'homepage', 'repository', 'disabled']);
@@ -311,36 +313,25 @@ test('plugin.json and hooks.json are a valid Antigravity plugin bundle', () => {
   assert.deepEqual(Object.keys(manifest).filter((k) => !allowed.has(k)), []);
   assert.equal(existsSync(join(REPO_ROOT, manifest.logo)), true);
 
-  const hooks = JSON.parse(readFileSync(join(REPO_ROOT, 'hooks.json'), 'utf8'));
-  const handlers = hooks['agy-open-with-bridge'].SessionStart;
-  assert.equal(handlers.length, 1);
-  const script = handlers[0].command.replace(/^node\s+/, '');
-  assert.equal(existsSync(join(REPO_ROOT, script)), true, `hook script missing: ${script}`);
+  const sidecarDir = join(REPO_ROOT, 'sidecars', 'bridge');
+  const sidecar = JSON.parse(readFileSync(join(sidecarDir, 'sidecar.json'), 'utf8'));
+  assert.equal(sidecar.command, 'node');
+  assert.equal(sidecar.has_web_ui, false);
+  assert.equal(sidecar.restart_policy, 'always');
+  assert.equal(existsSync(join(sidecarDir, sidecar.args[0])), true);
+  assert.equal(existsSync(join(REPO_ROOT, 'hooks.json')), false);
 });
 
-test('ensure_daemon hook prints {} and never injects context', () => {
-  const stateDir = mkdtempSync(join(tmpdir(), 'agy-ow-state-'));
-  // Point the lock at this live test-runner pid with matching script/version so the hook takes the no-op path.
-  const pkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'));
-  writeFileSync(
-    join(stateDir, 'daemon.json'),
-    JSON.stringify({
-      pid: process.pid,
-      script: join(REPO_ROOT, 'src/bridge/bridge_daemon.mjs'),
-      pluginRoot: REPO_ROOT,
-      version: pkg.version,
-    })
+test('parseDevToolsPortFile extracts port and optional browser WebSocket path', () => {
+  assert.deepEqual(
+    parseDevToolsPortFile('51656\n/devtools/browser/abc-123\n'),
+    { port: '51656', browserWsUrl: 'ws://127.0.0.1:51656/devtools/browser/abc-123' }
   );
-  try {
-    const out = execFileSync(process.execPath, [join(REPO_ROOT, 'src/bridge/ensure_daemon.mjs')], {
-      encoding: 'utf8',
-      env: { ...process.env, AGY_OW_STATE_DIR: stateDir, AGY_OW_CONFIG_PATH: join(stateDir, 'missing.json'), PLUGIN_ROOT: REPO_ROOT },
-      cwd: REPO_ROOT,
-    });
-    assert.equal(out, '{}');
-  } finally {
-    rmSync(stateDir, { recursive: true, force: true });
-  }
+  assert.deepEqual(
+    parseDevToolsPortFile('58642\r\n'),
+    { port: '58642', browserWsUrl: null }
+  );
+  assert.equal(parseDevToolsPortFile('not-a-port\n'), null);
 });
 
 test('isPluginActive detects uninstall and disabled state in config.json', () => {

@@ -55,19 +55,19 @@ Antigravity 自带的 **Open In** 菜单里只有代码编辑器。**agy-open-wi
 
 ## 特性
 
-- 🧩 **正式的 Antigravity 插件**：放进 `~/.gemini/config/plugins/` 就装好了。由 `SessionStart` 钩子自动启动后台进程。插件不带任何 MCP 工具、技能或规则，不占模型上下文。
+- 🧩 **正式的 Antigravity 插件**：放进 `~/.gemini/config/plugins/` 就装好了。以无界面 Sidecar（`has_web_ui: false`）形式由 Antigravity 直接托管——无钩子、无 MCP 工具、无技能、无规则，不占模型上下文。
+- 🔄 **生命周期 100% 跟随 Antigravity**：打开 Antigravity 立即生效（不用新建对话，旧对话也能直接用）；退出 Antigravity 或禁用插件时瞬间退出，绝不在后台残留进程。
 - 🔍 **实时查询系统**：按文件类型向系统查询能打开它的应用，没有写死的应用列表。macOS 上调用的是 `NSWorkspace.URLsForApplicationsToOpenURL`。
 - 🖼️ **原生观感**：显示真实的 32×32 应用图标（缓存在磁盘），默认应用排在第一位，样式跟随 Antigravity 的明暗主题。
 - 🧭 **装不装船板都能用**：装了[船板](https://github.com/Anarcadia/chuanban-antigravity-theme-patch)右键菜单时，会在它的 `Open In >` 子菜单里加一个 **系统打开方式** 分组。没装时，右键文件链接会弹出一个风格一致的打开方式菜单（按住 Shift 再右键，仍然是 Antigravity 自带的菜单）。右侧栏 `⋮` 菜单两种情况都能用。
-- ⚡ **资源占用低**：不在页面根节点上挂 `subtree` 级的 MutationObserver，后台进程 CPU 接近 0%；禁用或卸载插件后自动撤掉页面注入并退出；Antigravity 关闭 2 分钟后自己退出。
+- ⚡ **资源占用低**：不在页面根节点上挂 `subtree` 级的 MutationObserver，CPU 接近 0%，直接跑在 Antigravity 内置的 Node 运行时上（无需用户另装 Node）。
 - 🛡️ **启动加固**：只用 `execFile`（不经过 shell），应用白名单在服务端校验，路径检查会解析符号链接，拒绝启动可执行文件和脚本，出错时右下角给出轻提示。
-- 📦 **零依赖**：只用 Node.js 内置模块（兼容 Node 18+），不用 `npm install`。
+- 📦 **零依赖**：只用 Node.js 内置模块，不用 `npm install`。
 
 ## 快速开始
 
 **前置条件**
 
-- **Node.js ≥ 18**，并且能在 `PATH` 里直接用 `node` 调到（Node 22+ 用内置 `WebSocket`，Node 18–21 自动回退到零依赖 RFC 6455 客户端）
 - 启动 Antigravity 时要打开**远程调试**，这样它才会生成 `DevToolsActivePort` 文件：
 
   ```bash
@@ -76,6 +76,7 @@ Antigravity 自带的 **Open In** 菜单里只有代码编辑器。**agy-open-wi
   ```
 
   > 如果你装了船板主题补丁，这一步已经替你做好了。
+- *（可选）*仅在跑单元测试或脱离插件手动运行桥接时才需要本机 **Node.js ≥ 18**；作为插件安装时直接使用 Antigravity 自带的 Node 运行时。
 
 **安装**
 
@@ -83,7 +84,7 @@ Antigravity 自带的 **Open In** 菜单里只有代码编辑器。**agy-open-wi
 git clone https://github.com/Carsonn-Liu/agy_open_with.git ~/.gemini/config/plugins/agy-open-with
 ```
 
-然后新建一个对话。插件的 `SessionStart` 钩子会启动后台进程，几秒钟后菜单就会更新。之后可以在 **Customizations → Plugins** 里随时开关这个插件。
+Antigravity 会在 ~1 秒内自动发现插件并拉起无界面桥接 Sidecar——无需重启、也无需新建对话，打开现有对话即可使用。随时可以在 **Customizations → Plugins** 里开关。
 
 > Windows 上请克隆到 `%USERPROFILE%\.gemini\config\plugins\agy-open-with`。
 
@@ -93,21 +94,21 @@ git clone https://github.com/Carsonn-Liu/agy_open_with.git ~/.gemini/config/plug
 git -C ~/.gemini/config/plugins/agy-open-with pull
 ```
 
-下一个对话会自动用上新版本（钩子发现版本变了会重启后台进程）。
+在 **Customizations → Plugins** 里开关一次插件（或重启 Antigravity）即可加载新版本。
 
 **卸载**
 
-在 **Customizations → Plugins** 里禁用或移除插件，或者直接删除 `~/.gemini/config/plugins/agy-open-with`。几秒钟内后台进程会自动清理页面注入并退出；想在仓库目录里马上停掉并卸载，运行 `npm run uninstall:local`。
+在 **Customizations → Plugins** 里禁用或移除插件，或者直接删除 `~/.gemini/config/plugins/agy-open-with`。Antigravity 会立刻终止 Sidecar，桥接在退出前自动撤掉页面注入。
 
-> 从 v0.1.x 升级？插件第一次启动时，会自动删掉旧的 LaunchAgent 和 `~/.local/share/agy-open-with`。
+> 从 v0.1–v0.3 升级？Sidecar 启动时会自动停掉旧版残留的独立后台进程并清理旧 LaunchAgent。
 
 ## 工作原理
 
-1. 每次新建对话时，插件的 `SessionStart` 钩子会运行 `ensure_daemon.mjs`。它确保系统里只有一个最新版本的后台进程在跑，然后只输出 `{}`，不往对话里加任何内容。
-2. 后台进程（`bridge_daemon.mjs`）读取 Antigravity 的 `DevToolsActivePort` 文件，**主动连接**它已经开着的调试端口。它自己不监听任何端口。
+1. Antigravity 的 `language_server` 将 `sidecars/bridge/main.mjs` 作为无界面 Sidecar（`has_web_ui: false`）直接托管，因此桥接与 Antigravity 同生共死，禁用或卸载插件时也会立即终止。
+2. 桥接进程（`bridge_daemon.mjs`）读取 Antigravity 的 `DevToolsActivePort` 文件，**主动连接**它已经开着的调试端口。它自己不监听任何端口。
 3. 它往 Antigravity 主窗口里注入 `menu_enhancer.js` 和 `.css`，外加一个调用接口 `__agOpenWithRpc`。
-4. 你打开文件菜单时，注入的脚本会问后台进程：哪些应用能打开这个文件？后台进程去问系统（macOS 用 NSWorkspace，Windows 查注册表，Linux 用 `xdg-mime`），再把应用名和图标传回来。
-5. 你点了某个应用后，后台进程先核对它在不在系统刚才返回的列表里，然后用 `execFile` 启动（macOS 上就是 `open -a <应用> <文件>`）。
+4. 你打开文件菜单时，注入的脚本会问桥接进程：哪些应用能打开这个文件？桥接去问系统（macOS 用 NSWorkspace，Windows 查注册表，Linux 用 `xdg-mime`），再把应用名和图标传回来。
+5. 你点了某个应用后，桥接先核对它在不在系统刚才返回的列表里，然后用 `execFile` 启动（macOS 上就是 `open -a <应用> <文件>`）。
 
 后台进程只接受来自**主窗口默认执行上下文**的调用。iframe、MCP App、Sidecar 和内置浏览器里的网页都调不到这个接口。
 
@@ -119,7 +120,7 @@ git -C ~/.gemini/config/plugins/agy-open-with pull
 | **Windows** | 注册表 `OpenWithProgids` / `UserChoice` | 独立子进程启动 | `OpenAs_RunDLL` | 🧪 仅单元测试 |
 | **Linux** | `xdg-mime` + `mimeinfo.cache` | `gtk-launch` / `xdg-open` | — | 🧪 仅单元测试 |
 
-所有平台上，后台进程都由插件钩子自动启动。
+所有平台上，桥接都以无界面 Sidecar 由 Antigravity 直接托管启停。
 
 > 如果你在 Windows 或 Linux 上试过，欢迎[提 Issue](https://github.com/Carsonn-Liu/agy_open_with/issues) 说说效果。
 
@@ -129,11 +130,11 @@ agy-open-with 用的是**运行时 CDP 注入**，超出了普通插件的能力
 
 | 范围 | 说明 |
 | :--- | :--- |
-| **插件钩子** | 只有一个 `SessionStart` 钩子：`node ./src/bridge/ensure_daemon.mjs`。它只输出 `{}`，不读也不改对话内容。 |
+| **无界面 Sidecar** | `sidecars/bridge/sidecar.json`（`has_web_ui: false`、`command: "node"`），由 Antigravity `language_server` 托管——无钩子、无 MCP 工具、无多余侧栏面板。 |
 | **CDP 连接** | 读取 `DevToolsActivePort`，只连接 Antigravity 主窗口（本地回环地址且标题以 "Antigravity" 结尾，或者 `vscode-file://`）。 |
-| **会启动的进程** | 后台进程本身；macOS 上还有 `osascript` / `open`，Windows 上是 `powershell.exe` / `rundll32.exe`，Linux 上是 `xdg-mime` / `gtk-launch` / `xdg-open`。一律用 `execFile` 加参数数组调用，不拼 shell 字符串。 |
+| **会启动的进程** | macOS 上是 `osascript` / `open`，Windows 上是 `powershell.exe` / `rundll32.exe`，Linux 上是 `xdg-mime` / `gtk-launch` / `xdg-open`。一律用 `execFile` 加参数数组调用，不拼 shell 字符串。 |
 | **启动策略** | 只能启动系统为这个文件报告的应用，或你在系统对话框里亲手选的应用。可执行文件和脚本（`.app`、`.command`、`.sh`、`.exe`、`.bat`、`.ps1`、`.desktop` 等）一律拒绝。 |
-| **读写的文件** | 只读检查 `~/.gemini/config/config.json`（仅用于判断插件是否被禁用）；图标缓存放在 `$TMPDIR/agy-open-with-icons`，锁文件和限制大小（512 KB）的日志放在 `~/.gemini/cache/agy-open-with/`。 |
+| **写入的文件** | 图标缓存放在 `$TMPDIR/agy-open-with-icons`，锁文件放在 `~/.gemini/cache/agy-open-with/`（仅独立 CLI 模式会只读检查 `~/.gemini/config/config.json`）。 |
 | **网络** | 不联网，没有遥测，也不调用任何远程服务。 |
 
 > [!WARNING]
@@ -157,17 +158,9 @@ npm test                 # 跑单元测试（node --test，零依赖）
 <details>
 <summary><b>菜单里没有出现系统应用</b></summary>
 
-1. 先新建一个对话。后台进程是由插件的 `SessionStart` 钩子启动的。
-2. 运行 `npm run diagnose`。如果 `ports` 是空的，说明 Antigravity 启动时没带 `--remote-debugging-port`。如果 `daemon` 是 `null`，说明钩子没把后台进程拉起来（见下一条）。
-3. 找一个 `"matched": true` 的连接目标，看它的 `enhancerVersion` 是不是 `null`。
-4. 查看 `~/.gemini/cache/agy-open-with/bridge.err.log`。
-
-</details>
-
-<details>
-<summary><b>我用的是 nvm / fnm / volta</b></summary>
-
-钩子直接运行 `node`，用的是 Antigravity 进程看到的 `PATH`。从程序坞启动的应用，可能找不到版本管理器装的 Node。如果后台进程一直起不来，可以全局装一个 Node ≥ 18（比如 `brew install node`），或者在 `node -v` 显示 18 以上的终端里启动 Antigravity。
+1. 确认 **Open With** 已在 **Customizations → Plugins** 里启用。
+2. 运行 `npm run diagnose`。如果 `ports` 是空的，说明 Antigravity 启动时没带 `--remote-debugging-port`。
+3. 确认输出里有 `"daemon": { "managedBy": "sidecar", ... }`，以及 `"matched": true` 且 `enhancerVersion` 不是 `null`。
 
 </details>
 
@@ -190,14 +183,15 @@ npm test                 # 跑单元测试（node --test，零依赖）
 ```text
 agy-open-with/
 ├── plugin.json                   # Antigravity 插件清单
-├── hooks.json                    # SessionStart 钩子 -> ensure_daemon.mjs
+├── sidecars/bridge/
+│   ├── sidecar.json              # 无界面 Sidecar 清单（has_web_ui: false）
+│   └── main.mjs                  # 由 Antigravity 托管的 Sidecar 入口
 ├── src/
 │   ├── core/open_with.mjs        # 系统应用发现、图标缓存、白名单、安全启动
 │   └── bridge/
-│       ├── ensure_daemon.mjs     # 钩子入口：启动或升级唯一的后台进程
 │       ├── bridge_daemon.mjs     # CDP 桥接（不监听端口）+ --diagnose
 │       ├── ws_client.mjs         # 零依赖 RFC 6455 WebSocket 回退实现（Node 18–21）
-│       ├── runtime.mjs           # 锁文件、禁用/卸载检测、日志限额、旧版迁移
+│       ├── runtime.mjs           # 锁文件、孤儿/禁用检测、旧版迁移
 │       ├── menu_enhancer.js      # 右键菜单、船板 "Open In >"、右侧栏 ⋮ 菜单
 │       └── menu_enhancer.css     # 跟随主题的菜单与提示样式
 ├── .github/workflows/test.yml    # 三平台 CI（macOS / Linux / Windows × Node 18/20/22）
